@@ -567,6 +567,38 @@ select pg_temp.as_user(:X);
 select pg_temp.check((select count(*) = 0 from public.notes), 'strangers see no notes');
 reset role;
 
+-- Catching up: seen marks and partner activity -----------------------------------
+select pg_temp.as_user(:A);
+insert into public.seen (round_id, user_id) values (:'r1', auth.uid());
+update public.seen set seen_at = now() where round_id = :'r1';
+select pg_temp.check((select count(*) = 1 from public.seen), 'you can mark a card seen');
+select pg_temp.check(exists (select 1 from public.partner_activity() where round_id = :'r1' and kind = 'answered'), 'you see when your partner answered');
+select pg_temp.check(not exists (select 1 from public.partner_activity() p join public.answers a on a.round_id = p.round_id and a.user_id = auth.uid() and p.at = a.created_at and p.kind = 'answered'), 'your own answers are not partner activity');
+do $$ begin
+  insert into public.seen (round_id, user_id) values (current_setting('my.r1')::uuid, 'bbbbbbbb-0000-0000-0000-000000000002');
+  raise exception 'FAILED: marked a card seen for the partner';
+exception when insufficient_privilege then raise notice 'ok: you cannot mark cards seen for your partner';
+end $$;
+reset role;
+select pg_temp.as_user(:B);
+select pg_temp.check((select count(*) = 0 from public.seen), 'your partner cannot see your seen marks');
+reset role;
+select pg_temp.as_user(:X);
+select pg_temp.check((select count(*) = 0 from public.partner_activity() where round_id = :'r1'), 'strangers see no activity on your cards');
+do $$ begin
+  insert into public.seen (round_id, user_id) values (current_setting('my.r1')::uuid, auth.uid());
+  raise exception 'FAILED: a stranger marked your card seen';
+exception when insufficient_privilege then raise notice 'ok: strangers cannot mark your cards';
+end $$;
+reset role;
+select pg_temp.as_user(null);
+do $$ begin
+  perform * from public.partner_activity();
+  raise exception 'FAILED: anon read activity';
+exception when insufficient_privilege then raise notice 'ok: signed-out visitors see no activity';
+end $$;
+reset role;
+
 -- Reset pairing ---------------------------------------------------------------
 -- X (Eve, alone in her own couple) cannot touch A and B's pair; resetting only ever removes your own.
 select pg_temp.as_user(:X);
