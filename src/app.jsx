@@ -110,7 +110,7 @@ function useCouple(me) {
   const load = useCallback(async () => {
     const { data: member } = await supabase.from("members").select("couple_id, name").eq("user_id", me.id).maybeSingle();
     if (!member) return setState({ loading: false, member: null });
-    const [couple, members, rounds, answers, comments, writing, saved, notes] = await Promise.all([
+    const [couple, members, rounds, answers, comments, writing, saved, notes, seen, activity] = await Promise.all([
       supabase.from("couples").select("*").eq("id", member.couple_id).single(),
       supabase.from("members").select("user_id, name").eq("couple_id", member.couple_id),
       supabase.from("rounds").select("*").eq("couple_id", member.couple_id).order("created_at", { ascending: false }),
@@ -118,14 +118,25 @@ function useCouple(me) {
       supabase.from("comments").select("*"),
       supabase.from("writing").select("*"),
       supabase.from("saved").select("round_id"),
-      supabase.from("notes").select("*")
+      supabase.from("notes").select("*"),
+      supabase.from("seen").select("round_id, seen_at"),
+      supabase.rpc("partner_activity")
     ]);
     // Skipped cards stay out of sight, but are kept so the deck doesn't deal them again soon. A card whose question
     // went back to the pool (returned_at) is hidden: the question will come up again as a new card.
     setState({ loading: false, member, couple: couple.data, members: members.data || [],
       rounds: (rounds.data || []).filter(r => !r.skipped_at && !r.returned_at), skipped: (rounds.data || []).filter(r => r.skipped_at),
       answers: answers.data || [], comments: comments.data || [], notes: notes.data || [], writing: writing.data || [],
-      saved: new Set((saved.data || []).map(s => s.round_id)) });
+      saved: new Set((saved.data || []).map(s => s.round_id)),
+      seen: new Map((seen.data || []).map(x => [x.round_id, x.seen_at])), activity: activity.data || [] });
+  }, [me.id]);
+
+  // Mark cards as seen: here at once, and in the database so every phone agrees.
+  const see = useCallback(ids => {
+    if (!ids.length) return;
+    const at = new Date().toISOString();
+    setState(s => { const seen = new Map(s.seen); ids.forEach(id => seen.set(id, at)); return { ...s, seen }; });
+    supabase.from("seen").upsert(ids.map(round_id => ({ round_id, user_id: me.id, seen_at: at }))).then(() => {});
   }, [me.id]);
 
   useEffect(() => { load(); }, [load]);
@@ -145,7 +156,70 @@ function useCouple(me) {
     document.addEventListener("visibilitychange", onShow);
     return () => { supabase.removeChannel(ch); document.removeEventListener("visibilitychange", onShow); };
   }, [coupleId, load]);
-  return [state, load];
+  return [state.loading || !state.member ? state : { ...state, see }, load];
+}
+
+// ---------------------------------------------------------------- what's new since you last looked
+// Your partner's activity on a card (answered, commented, added a note) counts as new until you open that card.
+// Activity from before this feature arrived doesn't count, so nobody starts with a wall of old "new" cards.
+const NEWS_SINCE = Date.parse("2026-12-13T00:00:00Z");
+function newsFor(data) {
+  if (!data.activity || !data.rounds) return [];
+  const byRound = new Map(data.rounds.map(r => [r.id, r])), out = new Map();
+  for (const a of data.activity) {
+    const round = byRound.get(a.round_id);
+    if (!round) continue;
+    const at = Date.parse(a.at), seenAt = Math.max(NEWS_SINCE, Date.parse(data.seen?.get(a.round_id) || 0) || 0);
+    if (!(at > seenAt)) continue;
+    const item = out.get(round.id) || { round, kinds: new Set(), at: 0 };
+    item.kinds.add(a.kind); item.at = Math.max(item.at, at);
+    out.set(round.id, item);
+  }
+  return [...out.values()].sort((x, y) => y.at - x.at);
+}
+const isNew = (data, id) => newsFor(data).some(n => n.round.id === id);
+// What happened, in a few words: "Michael answered · New comment", or "Ready to reveal" once you've both answered.
+function newsLabel(item, me, partner) {
+  const parts = [];
+  if (item.kinds.has("answered")) parts.push(item.round.answered_by.includes(me.id) && !seenReveal(item.round.id) ? "Ready to reveal" : `${partner.name} answered`);
+  if (item.kinds.has("comment")) parts.push("New comment");
+  if (item.kinds.has("note")) parts.push("New note");
+  return parts.join(" · ");
+}
+// A one-line summary for the catch-up panel: "Michael answered 3 cards · 2 new comments".
+function newsSummary(news, partner) {
+  const n = k => news.filter(i => i.kinds.has(k)).length, plural = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+  const parts = [];
+  if (n("answered")) parts.push(`${partner.name} answered ${plural(n("answered"), "card", "cards")}`);
+  if (n("comment")) parts.push(plural(n("comment"), "new comment", "new comments"));
+  if (n("note")) parts.push(plural(n("note"), "new note", "new notes"));
+  return parts.join(" · ");
+}
+
+function CatchUp({ news, data, me, partner, onOpen }) {
+  if (!news.length) return null;
+  return <section class="panel catch-up" aria-label="Since you were last here">
+    <div class="catch-up-head"><h2>Since you were last here</h2>
+      <button class="link" onClick={() => data.see(news.map(n => n.round.id))}>Mark all as seen</button></div>
+    <p class="catch-up-sum">{newsSummary(news, partner)}</p>
+    <ul>{news.map(n => <li><button class="open-card" onClick={() => onOpen(n.round.id)}>
+      <span class="kicker"><span class="new-dot" aria-hidden="true" />{newsLabel(n, me, partner)}</span>
+      <span class="open-q">{cardText(n.round)}</span>
+    </button></li>)}</ul>
+  </section>;
+}
+
+// Marks a card seen once it has been on screen for a moment (used in Ours, where you scroll past many cards).
+function useSeenWhenVisible(ref, on, see, id) {
+  useEffect(() => {
+    if (!on || !ref.current || typeof IntersectionObserver === "undefined") return;
+    let timer = null;
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) timer = setTimeout(() => see([id]), 1500); else clearTimeout(timer);
+    }, { threshold: 0.6 });
+    io.observe(ref.current);
+    return () => { io.disconnect(); clearTimeout(timer); };
+  }, [on, id]);
 }
 
 function Home({ me }) {
@@ -158,6 +232,7 @@ function Home({ me }) {
   if (!data.member) return <Pair onDone={reload} />;
   const partner = data.members.find(m => m.user_id !== me.id);
   const latest = data.rounds[0], unread = Boolean(latest && latest.answered_by.length >= 2 && !seenReveal(latest.id));
+  const newCount = newsFor(data).length;
   return <>
     <Frame right={partner && <span class="muted">with <span class="hand" style="font-size:22px;color:var(--accent-ink)">{partner.name}</span></span>}>
       {tab === "today" && <Today me={me} data={data} partner={partner} reload={reload} onSeen={() => setSeen(n => n + 1)} focus={focus} setFocus={setFocus} />}
@@ -166,7 +241,9 @@ function Home({ me }) {
     </Frame>
     <nav class="tabs" aria-label="Sections">
       {[["today", "Today"], ["ours", "Ours"], ["settings", "Settings"]].map(([k, label]) =>
-        <button class="tab" aria-current={tab === k ? "page" : undefined} onClick={() => { setTab(k); if (k === "today") setFocus(null); }}>{label}{k === "today" && unread && <span class="badge" aria-label="new" />}</button>)}
+        <button class="tab" aria-current={tab === k ? "page" : undefined} onClick={() => { setTab(k); if (k === "today") setFocus(null); }}>{label}{k === "today" && (newCount > 0
+          ? <span class="badge badge-count" aria-label={`${newCount} new`}>{newCount}</span>
+          : unread && <span class="badge" aria-label="new" />)}</button>)}
     </nav>
   </>;
 }
@@ -296,7 +373,7 @@ function QuestionPool({ data, me, partner }) {
 }
 
 // "What's new": shown once on each phone after an update, until you tap "Got it". Bump NEWS_ID for the next one.
-const NEWS_ID = "2026-11-05", NEWS_KEY = "closer:news-seen";
+const NEWS_ID = "2026-12-14", NEWS_KEY = "closer:news-seen";
 function WhatsNew() {
   const [seen, setSeen] = useState(() => { try { return localStorage.getItem(NEWS_KEY) === NEWS_ID; } catch { return true; } });
   if (seen) return null;
@@ -304,9 +381,10 @@ function WhatsNew() {
   return <section class="panel news" aria-label="What's new">
     <h2>New in Closer</h2>
     <ul>
-      <li><b>Nothing you write gets lost.</b> Half-written answers and comments are kept, even if you leave the app, switch tabs or tap a notification.</li>
-      <li><b>No skipping mid-answer.</b> Once one of you starts writing, the card can't be skipped. If it was skipped anyway, you can bring it back.</li>
-      <li><b>Save cards.</b> Tap ☆ Save on any card, and find it again under Saved in Ours.</li>
+      <li><b>Catch up at a glance.</b> "Since you were last here" lists every card your partner answered, commented on or added a note to. Tap one to open it.</li>
+      <li><b>New markers.</b> Cards with something new are marked in Ours, with a New filter, and the Today tab shows how many.</li>
+      <li><b>Fewer, better notifications.</b> If your partner does several things in a row, you get one notification that sums it up.</li>
+      <li><b>Also recently:</b> notes under your own answer after the reveal, filters by level in Ours, more questions and the Ahead level, and a more balanced mix of cards.</li>
     </ul>
     <button class="btn btn-block" onClick={done}>Got it</button>
   </section>;
@@ -356,8 +434,11 @@ function Today({ me, data, partner, reload, onSeen, focus, setFocus }) {
     <Round key={earlier.id} round={earlier} older data={data} me={me} partner={partner} answers={answers} comments={data.comments} couple={couple} today={today}
       reload={reload} onSeen={onSeen} />
   </>;
+  // What's new elsewhere (the current card shows its own news, and is marked seen as you look at it).
+  const news = newsFor(data).filter(n => n.round.id !== current.id);
   return <>
     <WhatsNew />
+    <CatchUp news={news} data={data} me={me} partner={partner} onOpen={id => { setFocus(id); window.scrollTo(0, 0); }} />
     <SkippedDraft data={data} me={me} partner={partner} current={current} reload={reload} />
     <Round key={current.id} round={current} data={data} me={me} partner={partner} answers={answers} comments={data.comments} couple={couple} today={today}
     onDraw={() => draw(data, me).then(reload)} reload={reload} onSeen={onSeen} />
@@ -460,6 +541,9 @@ function Round({ round, older, data, me, partner, answers, comments, couple, tod
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [shown, setShown] = useState(() => seenReveal(round.id));
   useEffect(() => { if (!mine) setEditing(true); }, [mine]);
+  // Looking at a card catches you up on it.
+  const fresh = isNew(data, round.id);
+  useEffect(() => { if (fresh) data.see([round.id]); }, [fresh, round.id]);
 
   // Tell the database you're writing (so your partner can't skip the card), refreshed while you type, and
   // cleared if you empty the box.
@@ -548,7 +632,7 @@ function MyComment({ round, me, partner, comments, reload }) {
     setBusy(false);
     if (error) return setError(error.message);
     writeDraft(draftKey, "");
-    if (!mine) notify("commented", round.id);
+    notify("commented", round.id);
     setEditing(false); reload();
   };
   const remove = async () => {
@@ -596,7 +680,7 @@ function MyNote({ round, me, notes, reload }) {
     setBusy(false);
     if (error) return setError(error.message);
     writeDraft(draftKey, "");
-    if (!mine) notify("noted", round.id);
+    notify("noted", round.id);
     setEditing(false); reload();
   };
   const remove = async () => {
@@ -629,7 +713,7 @@ function TheirNote({ round, partner, notes }) {
 
 // ---------------------------------------------------------------- everything you've answered together
 // Filters for Ours. The choice is remembered on this phone only.
-const OURS_FILTERS = [["all", "All"], ["saved", "Saved"], ["own", "Our questions"], ["deck", "From the deck"]];
+const OURS_FILTERS = [["all", "All"], ["new", "New"], ["saved", "Saved"], ["own", "Our questions"], ["deck", "From the deck"]];
 const FILTER_KEY = "closer:ours-filter";
 const readFilter = () => { try { const f = localStorage.getItem(FILTER_KEY); return OURS_FILTERS.some(([k]) => k === f) ? f : "all"; } catch { return "all"; } };
 // A second, optional filter by level, combined with the one above (e.g. Saved + Deeper).
@@ -644,11 +728,12 @@ function Ours({ me, data, partner, reload, onAnswer }) {
   const [level, setLevelState] = useState(readLevel);
   const setLevel = l => { setLevelState(l); try { localStorage.setItem(LEVEL_KEY, l); } catch {} };
   if (!rounds.length) return <p class="note">Your cards will collect here.</p>;
-  const byKind = rounds.filter(r => filter === "all" || (filter === "saved" ? data.saved.has(r.id) : (filter === "own") === (r.lv === "own")));
+  const news = newsFor(data), newsById = new Map(news.map(n => [n.round.id, n]));
+  const byKind = rounds.filter(r => filter === "all" || (filter === "new" ? newsById.has(r.id) : filter === "saved" ? data.saved.has(r.id) : (filter === "own") === (r.lv === "own")));
   // Your own questions have no level, so the level row is hidden for them and ignored.
   const useLevel = filter !== "own" && level !== "all";
   const shown = useLevel ? byKind.filter(r => r.lv === level) : byKind;
-  const counts = { own: rounds.filter(r => r.lv === "own").length, saved: rounds.filter(r => data.saved.has(r.id)).length };
+  const counts = { new: news.length, own: rounds.filter(r => r.lv === "own").length, saved: rounds.filter(r => data.saved.has(r.id)).length };
   const levelCounts = Object.fromEntries(LEVEL_FILTERS.map(([k]) => [k, k === "all" ? 0 : byKind.filter(r => r.lv === k).length]));
   return <div class="history">
     <div class="chips" role="group" aria-label="Show">
@@ -659,11 +744,19 @@ function Ours({ me, data, partner, reload, onAnswer }) {
       {LEVEL_FILTERS.map(([k, label]) => <button class="chip chip-small" aria-pressed={level === k} onClick={() => setLevel(k)}>
         {label}{levelCounts[k] > 0 && <span class="chip-num">{levelCounts[k]}</span>}</button>)}
     </div>}
-    {!shown.length && <p class="note">{filter === "own" ? "No questions of your own yet. Write one from Today." : filter === "saved" ? "Nothing saved yet. Tap ☆ Save on any card to keep it here." : useLevel ? "No cards from this level here yet." : "Nothing here yet."}</p>}
-    {shown.map(r => {
+    {!shown.length && <p class="note">{filter === "new" ? "You're all caught up." : filter === "own" ? "No questions of your own yet. Write one from Today." : filter === "saved" ? "Nothing saved yet. Tap ☆ Save on any card to keep it here." : useLevel ? "No cards from this level here yet." : "Nothing here yet."}</p>}
+    {shown.map(r => <OursEntry r={r} data={data} me={me} partner={partner} reload={reload} onAnswer={onAnswer} news={newsById.get(r.id)} />)}
+  </div>;
+}
+
+function OursEntry({ r, data, me, partner, reload, onAnswer, news }) {
+  const { answers, comments } = data;
+  const ref = useRef(null);
+  useSeenWhenVisible(ref, Boolean(news), data.see, r.id);
     const mine = answers.find(a => a.round_id === r.id && a.user_id === me.id);
     const theirs = partner && answers.find(a => a.round_id === r.id && a.user_id === partner.user_id);
-    return <section class="entry">
+    return <section class={"entry" + (news ? " entry-new" : "")} ref={ref}>
+      {news && <span class="new-tag"><span class="new-dot" aria-hidden="true" />New · {newsLabel(news, me, partner)}</span>}
       <div class="entry-head">
         <span class="kicker">{r.lv === "own" ? <span class="tag">{ownLabel(r, me, partner)}</span> : r.lv === "wild" ? "Wild" : META[r.lv].name} · {r.day ? formatDay(r.day) : formatDay(r.created_at.slice(0, 10))}</span>
         <SaveCard round={r} data={data} me={me} reload={reload} />
@@ -677,8 +770,6 @@ function Ours({ me, data, partner, reload, onAnswer }) {
       {theirs && mine && <TheirComment round={r} partner={partner} comments={comments} />}
       {mine && !theirs && partner && <p class="note">{r.answered_by.includes(partner.user_id) ? "Sealed" : `Waiting for ${partner.name}`}.</p>}
     </section>;
-  })}
-  </div>;
 }
 
 // ---------------------------------------------------------------- settings

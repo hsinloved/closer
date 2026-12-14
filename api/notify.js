@@ -1,5 +1,33 @@
 import { admin, pushTo, json } from "./_lib.js";
 
+// What you've done on your couple's cards in the last few minutes: answers, comments and notes (new or edited).
+// Used to fold a burst of activity into one notification instead of one per card.
+const BURST_MS = 15 * 60 * 1000;
+async function recentActivity(db, coupleId, me) {
+  const since = new Date(Date.now() - BURST_MS).toISOString();
+  const { data: cards } = await db.from("rounds").select("id, answered_by").eq("couple_id", coupleId).is("skipped_at", null).is("returned_at", null);
+  const ids = (cards || []).map(c => c.id);
+  if (!ids.length) return { answered: [], comments: 0, notes: 0, cards: [] };
+  const [a, c, n] = await Promise.all([
+    db.from("answers").select("round_id").eq("user_id", me).gte("created_at", since).in("round_id", ids),
+    db.from("comments").select("round_id").eq("author_id", me).gte("updated_at", since).in("round_id", ids),
+    db.from("notes").select("round_id").eq("author_id", me).gte("updated_at", since).in("round_id", ids)
+  ]);
+  return { answered: (a.data || []).map(x => x.round_id), comments: (c.data || []).length, notes: (n.data || []).length, cards: cards || [] };
+}
+const plural = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+// "Michael answered 3 cards and left 2 comments" — what happened, never what anyone wrote.
+function burstMessage(name, act, partnerId) {
+  const parts = [];
+  if (act.answered.length) parts.push(`answered ${plural(act.answered.length, "card", "cards")}`);
+  if (act.comments) parts.push(`left ${plural(act.comments, "comment", "comments")}`);
+  if (act.notes) parts.push(`added ${plural(act.notes, "note", "notes")}`);
+  const title = `${name} ${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]}`;
+  const ready = act.answered.filter(id => act.cards.find(c => c.id === id)?.answered_by.includes(partnerId)).length;
+  const body = ready ? `${plural(ready, "card is", "cards are")} ready to reveal. Open Closer to catch up.` : "Open Closer to catch up.";
+  return { title, body };
+}
+
 // Called by the app right after you answer, comment on, draw, skip or bring back a card, join your partner (or to send yourself a test), with your sign-in token.
 // Tells your partner, using only what the database confirms happened: nothing here trusts the request body
 // beyond which round it was.
@@ -54,16 +82,16 @@ export default async function handler(req, res) {
     if (round.restored_by !== me || Date.now() - new Date(round.restored_at) > 10 * 60 * 1000) return json(res, 409, { error: "You did not just bring this card back" });
     message = { title: `${mine.name} brought the card back`, body: "They'd started answering it. Open Closer to see it.", tag: `round-${round.id}` };
   } else if (event === "noted") {
-    const { data: note } = await db.from("notes").select("created_at").eq("round_id", round.id).eq("author_id", me).maybeSingle();
+    const { data: note } = await db.from("notes").select("updated_at").eq("round_id", round.id).eq("author_id", me).maybeSingle();
     if (!note) return json(res, 409, { error: "You have not added a note to this card" });
-    // Only for a fresh note, so the same one can't be used to ping your partner again and again.
-    if (Date.now() - new Date(note.created_at) > 10 * 60 * 1000) return json(res, 409, { error: "Not a new note" });
+    // Only for a note just written or edited, so an old one can't be used to ping your partner again and again.
+    if (Date.now() - new Date(note.updated_at) > 10 * 60 * 1000) return json(res, 409, { error: "Not a new note" });
     message = { title: `${mine.name} added a note to their answer`, body: "Open Closer to read it.", tag: `note-${round.id}` };
   } else if (event === "commented") {
-    const { data: comment } = await db.from("comments").select("created_at").eq("round_id", round.id).eq("author_id", me).maybeSingle();
+    const { data: comment } = await db.from("comments").select("updated_at").eq("round_id", round.id).eq("author_id", me).maybeSingle();
     if (!comment) return json(res, 409, { error: "You have not commented on this card" });
-    // Only for a fresh comment, so the same one can't be used to ping your partner again and again.
-    if (Date.now() - new Date(comment.created_at) > 10 * 60 * 1000) return json(res, 409, { error: "Not a new comment" });
+    // Only for a comment just written or edited, so an old one can't be used to ping your partner again and again.
+    if (Date.now() - new Date(comment.updated_at) > 10 * 60 * 1000) return json(res, 409, { error: "Not a new comment" });
     message = { title: `${mine.name} commented on your answer`, body: "Open Closer to read it.", tag: `comment-${round.id}` };
   } else {
     if (round.drawn_by !== me) return json(res, 409, { error: "You did not draw this card" });
@@ -74,6 +102,13 @@ export default async function handler(req, res) {
       : round.day
       ? { title: "Today's card is here", body: "Open Closer to see it.", tag: `day-${round.day}` }
       : { title: `${mine.name} drew a new card`, body: "Open Closer to see it.", tag: `round-${round.id}` };
+  }
+  // Answers, comments and notes share one notification per person, so a burst replaces itself instead of stacking;
+  // with more than one thing in the last few minutes, it becomes a summary.
+  if (["answered", "commented", "noted"].includes(event)) {
+    const act = await recentActivity(db, round.couple_id, me);
+    if (act.answered.length + act.comments + act.notes > 1) message = burstMessage(mine.name, act, partner.user_id);
+    message = { ...message, tag: `activity-${me}` };
   }
   return json(res, 200, await pushTo(db, [partner.user_id], { ...message, url: "/" }));
 }
