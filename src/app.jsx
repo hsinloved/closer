@@ -240,7 +240,6 @@ function Home({ me }) {
   const [tab, setTab] = useState("today");
   const [focus, setFocus] = useState(null); // an earlier card opened from "Still open" or Ours
   const [recapYear, setRecapYear] = useState(null); // the year whose recap is open
-  const [preview, setPreview] = useState(null); // "christmas" or "recap": a look at what's coming, nothing saved
   const [, setSeen] = useState(0); // re-render the tab badge after a reveal
   if (data.loading) return <Frame />;
   if (!data.member) return <Pair onDone={reload} />;
@@ -251,7 +250,7 @@ function Home({ me }) {
     <Frame right={partner && <span class="muted">with <span class="hand" style="font-size:22px;color:var(--accent-ink)">{partner.name}</span></span>}>
       {tab === "today" && <Today me={me} data={data} partner={partner} reload={reload} onSeen={() => setSeen(n => n + 1)} focus={focus} setFocus={setFocus} onRecap={setRecapYear} />}
       {tab === "ours" && <Ours me={me} data={data} partner={partner} reload={reload} onAnswer={id => { setFocus(id); setTab("today"); window.scrollTo(0, 0); }} onRecap={setRecapYear} />}
-      {tab === "settings" && <Settings me={me} data={data} partner={partner} reload={reload} onPreview={setPreview} />}
+      {tab === "settings" && <Settings me={me} data={data} partner={partner} reload={reload} />}
     </Frame>
     {recapYear && partner && <Recap data={data} me={me} partner={partner} year={recapYear} onClose={() => setRecapYear(null)}
       carried={Boolean(carryCard(data, recapYear))}
@@ -261,8 +260,6 @@ function Home({ me }) {
         if (!card) { const { data: round } = await supabase.rpc("deal_card", { p_couple: data.member.couple_id, p_lv: "season", p_idx: CARRY_IDX, p_day: null }); card = round; if (round) notify("drawn", round.id); await reload(); }
         setRecapYear(null); setTab("today"); setFocus(card?.id || null); window.scrollTo(0, 0);
       }} />}
-    {preview === "recap" && partner && <Recap data={data} me={me} partner={partner} year={2026} preview onClose={() => setPreview(null)} />}
-    {preview === "christmas" && partner && <ChristmasPreview data={data} me={me} partner={partner} onClose={() => setPreview(null)} />}
     <nav class="tabs" aria-label="Sections">
       {[["today", "Today"], ["ours", "Ours"], ["settings", "Settings"]].map(([k, label]) =>
         <button class="tab" aria-current={tab === k ? "page" : undefined} onClick={() => { setTab(k); if (k === "today") setFocus(null); }}>{label}{k === "today" && (newCount > 0
@@ -722,29 +719,6 @@ function RecapBanner({ today, data, onOpen }) {
   </button>;
 }
 
-// A look at the Christmas week before it starts: pick a day to see its card, the countdown and the letter.
-// Nothing is saved or dealt.
-function ChristmasPreview({ data, me, partner, onClose }) {
-  const days = ["2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"];
-  const [day, setDay] = useState(days[0]), [evening, setEvening] = useState(false);
-  const card = seasonCard(day);
-  const round = { id: "preview-" + day, lv: card.lv, idx: card.idx, day, answered_by: [], created_at: day + "T08:00:00Z", drawn_by: me.id };
-  const today = { day, hour: evening ? 19 : 10 };
-  useEffect(() => { document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = ""; }; }, []);
-  return <div class="preview" role="dialog" aria-label="Preview: Christmas apart">
-    <div class="preview-bar"><span class="kicker">Preview · Christmas apart</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
-    <div class="chips" role="group" aria-label="Day">{days.map(d => <button class="chip chip-small" aria-pressed={d === day} onClick={() => setDay(d)}>{formatDay(d)}</button>)}</div>
-    {day === "2026-12-28" && <label class="switch"><span>After 18:00</span><input type="checkbox" checked={evening} onChange={e => setEvening(e.target.checked)} /></label>}
-    <div class="page preview-body">
-      <Countdown today={today} />
-      <LetterTile key={day + evening} data={data} me={me} partner={partner} today={today} demo />
-      <Card round={round} me={me} partner={partner} />
-      <p class="status"><span class="dot" />You haven't answered yet<span class="dot" style="margin-left:var(--s3)" /><span><span class="hand" style="font-size:20px">{partner.name}</span> hasn't yet</span></p>
-      <textarea class="textarea" disabled placeholder="Write your answer…" />
-    </div>
-  </div>;
-}
-
 function Answer({ name, body, reveal }) {
   return <div class={"answer" + (reveal ? " reveal" : "")}><span class="who">{name}</span><p>{body ?? "…"}</p></div>;
 }
@@ -913,7 +887,7 @@ function OursEntry({ r, data, me, partner, reload, onAnswer, news }) {
 }
 
 // ---------------------------------------------------------------- settings
-function Settings({ me, data, partner, reload, onPreview }) {
+function Settings({ me, data, partner, reload }) {
   const { couple, member } = data;
   const [name, setName] = useState(member.name);
   const [push, setPush] = useState({ permission: "default", subscribed: false });
@@ -968,11 +942,6 @@ function Settings({ me, data, partner, reload, onPreview }) {
           : <button class="btn btn-primary" disabled={busy} onClick={turnOn}>Turn on notifications</button>}
       {msg && <p class="note" role="status">{msg}</p>}
     </section>
-
-    {partner && localDay(couple.time_zone).day <= "2027-01-31" && <section class="panel"><h2>Coming up</h2>
-      <p class="note">Have a look before it starts. Nothing in a preview is saved, and no cards are dealt.</p>
-      <div class="row"><button class="btn" onClick={() => onPreview("christmas")}>Christmas apart</button><button class="btn" onClick={() => onPreview("recap")}>Our 2026</button></div>
-    </section>}
 
     <section class="panel"><h2>Together</h2>
       <p class="note">Sitting side by side? The in-person game is still here.</p>

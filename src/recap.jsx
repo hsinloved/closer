@@ -203,7 +203,7 @@ async function drawShareCard(r) {
   return new Promise(res => c.toBlob(res, "image/png"));
 }
 
-function Finale({ r, onCarry, onClose, carried, preview }) {
+function Finale({ r, onCarry, onClose, carried }) {
   const [msg, setMsg] = useState("");
   const save = async () => {
     const blob = await drawShareCard(r);
@@ -226,14 +226,13 @@ function Finale({ r, onCarry, onClose, carried, preview }) {
     </div>
     <div class="rs-carry">
       <p class="rs-carry-q">One last card: what's one question you want to carry into {r.year + 1}?</p>
-      {preview ? <p class="note rs-preview-note">In the preview this card isn't dealt. From 28 December, this button adds it to your cards.</p>
-        : <button class="btn btn-primary btn-block" onClick={onCarry}>{carried ? "Open it" : "Make it our next card"}</button>}
+      <button class="btn btn-primary btn-block" onClick={onCarry}>{carried ? "Open it" : "Make it our next card"}</button>
       <button class="btn btn-ghost btn-block" onClick={onClose}>That's all</button>
     </div>
   </div>;
 }
 
-export function Recap({ data, me, partner, year, onClose, onCarry, carried, preview }) {
+export function Recap({ data, me, partner, year, onClose, onCarry, carried }) {
   const r = useMemo(() => buildRecap(data, me, partner, year), [data, year]);
   const slides = useMemo(() => slidesFor(r, partner, me), [r]);
   const [i, setI] = useState(0), [dir, setDir] = useState(1);
@@ -257,7 +256,7 @@ export function Recap({ data, me, partner, year, onClose, onCarry, carried, prev
       <button class="recap-close" aria-label="Close" onClick={e => { e.stopPropagation(); onClose(); }}>×</button>
     </header>
     <main class={`recap-slide ${dir > 0 ? "turn-in" : "turn-back"}`} key={s.key}>
-      {s.finale ? <Finale r={r} onCarry={onCarry} onClose={onClose} carried={carried} preview={preview} /> : s.render(() => go(1))}
+      {s.finale ? <Finale r={r} onCarry={onCarry} onClose={onClose} carried={carried} /> : s.render(() => go(1))}
     </main>
     {!s.finale && i > 1 && <nav class="recap-nav">
       <button class="recap-arrow" aria-label="Back" onClick={e => { e.stopPropagation(); go(-1); }}>←</button>
