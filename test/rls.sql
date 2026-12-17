@@ -658,6 +658,15 @@ exception when insufficient_privilege then raise notice 'ok: strangers cannot ma
 end $$;
 reset role;
 
+-- Who has sealed a letter: authors only, only for your own couple.
+select pg_temp.as_user(:B);
+select pg_temp.check(exists (select 1 from public.letters_sealed(2099::smallint) where author_id = :A), 'you can see that your partner has sealed a letter');
+select pg_temp.check((select count(*) = 0 from public.letters where season = 2099), 'but still not read it');
+reset role;
+select pg_temp.as_user(:X);
+select pg_temp.check((select count(*) = 0 from public.letters_sealed(2099::smallint)), 'strangers see no sealed letters');
+reset role;
+
 -- Reset pairing ---------------------------------------------------------------
 -- X (Eve, alone in her own couple) cannot touch A and B's pair; resetting only ever removes your own.
 select pg_temp.as_user(:X);
