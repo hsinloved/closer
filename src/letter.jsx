@@ -60,6 +60,24 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
   const setText = t => { setTextState(t); if (!demo) writeDraft(year, t === mine?.body ? "" : t); };
   const settled = stage === "open";
   const fast = reduced();
+  // While writing, fit the stage to the part of the screen above the keyboard (iPhone shrinks the "visual
+  // viewport" when the keyboard opens). The page then scrolls inside the card, keeping the line you type in view.
+  const stageRef = useRef(null), textRef = useRef(null);
+  const [keyboard, setKeyboard] = useState(false);
+  useEffect(() => {
+    const vv = window.visualViewport, el = stageRef.current;
+    if (!vv || !el) return;
+    const fit = () => {
+      el.style.setProperty("--vvh", `${vv.height}px`);
+      el.style.setProperty("--vvtop", `${vv.offsetTop}px`);
+      setKeyboard(vv.height < window.innerHeight * 0.8);
+    };
+    fit();
+    vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit);
+    return () => { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); };
+  }, []);
+  // Keep the caret visible as the letter grows.
+  const keepCaretInView = () => { const t = textRef.current; if (t && t.selectionStart === t.value.length) t.scrollTop = t.scrollHeight; };
 
   const seal = async () => {
     if (!text.trim()) return;
@@ -81,7 +99,7 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
   };
 
   const inEnvelope = ["enveloping", "sealing", "sealed"].includes(stage);
-  return <div class={"letter-stage stage-" + stage} role="dialog" aria-label={`A letter for ${partner.name}`}>
+  return <div ref={stageRef} class={"letter-stage writing stage-" + stage + (keyboard ? " keyboard" : "")} role="dialog" aria-label={`A letter for ${partner.name}`}>
     <div class="ls-bar"><span class="kicker">{demo ? "Preview · " : ""}A letter for {partner.name}</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
     <div class="ls-scene">
       {inEnvelope && <Envelope from={data.member.name} to={partner.name} sealed={stage !== "enveloping"} seal={stage === "sealing" ? "stamp" : "intact"} flapOpen={stage === "enveloping"} />}
@@ -90,7 +108,8 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
           <div class="lc-page">
             <p class="hand lc-dear">Dear {partner.name},</p>
             {settled
-              ? <textarea class="lc-text" aria-label="Your letter" maxLength={6000} placeholder="Write it like you'd say it…" value={text} onInput={e => setText(e.target.value)} />
+              ? <textarea ref={textRef} class="lc-text" aria-label="Your letter" maxLength={6000} placeholder="Write it like you'd say it…" value={text}
+                onInput={e => { setText(e.target.value); keepCaretInView(); }} onFocus={() => setTimeout(() => { window.scrollTo(0, 0); keepCaretInView(); }, 300)} />
               : <p class="lc-text lc-text-static">{text}</p>}
             <p class="hand lc-sign">{data.member.name}</p>
           </div>
