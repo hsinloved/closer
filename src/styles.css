@@ -350,7 +350,15 @@ a { color: var(--accent-ink); }
 .lc-sign { margin: 0; align-self: flex-end; font-size: 24px; color: #8f2f20; }
 
 /* Writing: once open, the page can grow for longer letters. */
-.stage-open:not(.reading) .ls-card { height: max(var(--ch), 58dvh); }
+/* Writing: the stage is exactly the visible screen (above the keyboard when it's open), never scrolls itself,
+   and the open card fills what's left, so "Dear …," and the line you're typing stay in view. */
+.letter-stage.writing { top: var(--vvtop, 0); bottom: auto; height: var(--vvh, 100dvh); overflow: hidden; }
+.writing.stage-open .ls-scene { min-height: 0; padding: var(--s2) 0; place-items: stretch center; }
+.writing.stage-open .ls-card { height: 100%; min-height: 0; max-height: none; }
+.writing.keyboard { padding-bottom: var(--s2); }
+.writing.keyboard .ls-bar, .writing.keyboard .ls-note { display: none; }
+.writing.keyboard .lc-page { padding-top: 14px; }
+.writing.keyboard .lc-sign { display: none; }
 /* Sealing: the card folds, slides into the envelope, the flap closes and the seal is pressed. */
 .stage-enveloping .ls-card { transform: translateY(6%) scale(.48); transition-duration: 1s; }
 .stage-sealing .ls-card, .stage-sealed .ls-card { transform: translateY(6%) scale(.48); opacity: 0; transition: opacity .2s; }
