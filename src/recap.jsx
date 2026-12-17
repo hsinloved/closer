@@ -31,6 +31,26 @@ function quotable(body) {
   return first.length >= 12 && first.length <= 160 ? first : null;
 }
 
+// What a level is about, for sentences like "Opens up most on the deep ones".
+const LEVEL_PHRASE = { know: "the easy openers", play: "the playful ones", world: "home, language and family", deep: "the deep ones",
+  ahead: "the what's-next questions", wild: "the wild cards", own: "your own questions" };
+// One person's signature, from their own answers only: when they like to write, and what they open up most about.
+function signatureOf(mine, rounds, tz) {
+  const lines = [];
+  if (mine.length >= 3) {
+    const buckets = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+    for (const a of mine) { const h = localParts(a.created_at, tz).hour; buckets[h >= 5 && h < 12 ? "morning" : h >= 12 && h < 17 ? "afternoon" : h >= 17 && h < 22 ? "evening" : "night"]++; }
+    const when = top(buckets)[0];
+    lines.push({ morning: ["Morning writer", "Answers with the first coffee of the day."], afternoon: ["Afternoon writer", "A card in the middle of the day, like a postcard."],
+      evening: ["Evening writer", "The day's last thoughts, saved for you."], night: ["Night owl", "Writes when the world goes quiet."] }[when]);
+  }
+  const by = {};
+  for (const a of mine) { const lv = rounds.find(r => r.id === a.round_id)?.lv; if (!lv || lv === "season") continue; (by[lv] ||= []).push(words(a.body)); }
+  const avg = Object.entries(by).filter(([, w]) => w.length >= 2).map(([lv, w]) => [lv, w.reduce((x, y) => x + y, 0) / w.length]);
+  if (avg.length >= 2) { const lv = avg.sort((x, y) => y[1] - x[1])[0][0]; lines.push([`Opens up most on ${LEVEL_PHRASE[lv]}`, "That's where the longest answers live."]); }
+  return lines;
+}
+
 // Everything the story needs, from the cards of one year.
 export function buildRecap(data, me, partner, year) {
   const tz = data.couple.time_zone;
@@ -63,12 +83,6 @@ export function buildRecap(data, me, partner, year) {
   for (const r of rounds) { const m = localParts(r.created_at, tz).month; month[m] = (month[m] || 0) + 1; }
   const busiestDay = top(weekday), busiestMonth = top(month);
 
-  // Who tends to answer first.
-  const first = Object.fromEntries(people.map(p => [p.id, 0]));
-  for (const r of rounds) {
-    const both = answers.filter(a => a.round_id === r.id);
-    if (both.length === 2) { const f = both.sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at))[0]; first[f.user_id]++; }
-  }
 
   // Your favourite level, and its title.
   const levels = {};
@@ -89,27 +103,18 @@ export function buildRecap(data, me, partner, year) {
     busiestDay: busiestDay && { name: DAYS[busiestDay[0]], count: busiestDay[1] },
     busiestMonth: busiestMonth && { name: MONTHS[busiestMonth[0]], count: busiestMonth[1] },
     lateShare: answers.length ? late / answers.length : 0,
-    first, fav: fav && { lv: fav[0], count: fav[1], share: fav[1] / Math.max(1, done.length) },
+    fav: fav && { lv: fav[0], count: fav[1], share: fav[1] / Math.max(1, done.length) },
     quotes: people.map(p => ({ person: p, quote: quoteFor(p.id) })).filter(q => q.quote),
     firstCard,
-    // Trophies come in pairs, so each of you takes some home.
-    awards: (() => {
-      const [x, y] = people, other = p => (p === x ? y : x), out = [];
-      if (stats[x.id].words !== stats[y.id].words) {
-        const more = stats[x.id].words > stats[y.id].words ? x : y;
-        out.push({ title: "Most likely to write an essay", who: more, why: `${stats[more.id].words.toLocaleString()} words` });
-        out.push({ title: "Says it in fewer words", who: other(more), why: `${stats[other(more).id].words.toLocaleString()} words, every one counted` });
-      }
-      if (first[x.id] !== first[y.id]) {
-        const f = first[x.id] > first[y.id] ? x : y;
-        out.push({ title: "First to the page", who: f, why: `answered first ${first[f.id]} times` });
-        out.push({ title: "Has the last word", who: other(f), why: `answered second ${first[f.id]} times` });
-      }
-      if (stats[x.id].comments + stats[y.id].comments > 0 && out.length < 4) {
-        const c = stats[x.id].comments >= stats[y.id].comments ? x : y;
-        out.push({ title: "Comment-in-chief", who: c, why: `${stats[c.id].comments} comments` });
-      }
-      return out;
+    // Signatures: two things that are just yours, each from your own answers only. Nothing here compares
+    // one of you with the other; Closer is a game, not a scoreboard.
+    signatures: people.map(p => ({ person: p, lines: signatureOf(answers.filter(a => a.user_id === p.id), rounds, tz) })).filter(x => x.lines.length),
+    // Shared observations about the two of you together.
+    longestLevel: (() => {
+      const by = {};
+      for (const a of answers) { const lv = rounds.find(r => r.id === a.round_id)?.lv; if (!lv || lv === "season") continue; (by[lv] ||= []).push(words(a.body)); }
+      const avg = Object.entries(by).filter(([, w]) => w.length >= 3).map(([lv, w]) => [lv, w.reduce((x, y) => x + y, 0) / w.length]);
+      return avg.length >= 2 ? avg.sort((x, y) => y[1] - x[1])[0][0] : null;
     })()
   };
 }
@@ -161,22 +166,21 @@ function slidesFor(r, partner, me) {
     <p class="rs-by"><span class="hand">— {q.person.name}</span>{q.quote.round && <span class="rs-on">on “{cardText(q.quote.round)}”</span>}</p>
     <Torn />
   </div> });
+  // Only things about the two of you together: nothing that measures one of you against the other.
   const noticed = [];
-  const [a, b] = r.people;
-  if (r.first[a.id] !== r.first[b.id]) { const f = r.first[a.id] > r.first[b.id] ? a : b, l = f === a ? b : a; noticed.push(`${f.name} usually answers first. ${l.name} usually has the last word.`); }
-  const wa = r.stats[a.id].words, wb = r.stats[b.id].words;
-  if (wa && wb && Math.max(wa, wb) / Math.min(wa, wb) >= 1.3) { const more = wa > wb ? a : b, less = more === a ? b : a; noticed.push(`${more.name} writes ${(Math.max(wa, wb) / Math.min(wa, wb)).toFixed(1)}× as many words. ${less.name} gets to the point.`); }
-  if (r.lateShare >= 0.2) noticed.push(`${Math.round(r.lateShare * 100)}% of your answers were written after 10 pm. Night owls.`);
+  if (r.totalWords >= 500) noticed.push(`Together you wrote ${r.totalWords.toLocaleString()} words to each other. That's about ${Math.max(2, Math.round(r.totalWords / 250))} pages of letters.`);
+  if (r.longestLevel) noticed.push(`Your longest answers were on ${LEVEL_PHRASE[r.longestLevel]}.`);
+  if (r.lateShare >= 0.2) noticed.push(`${Math.round(r.lateShare * 100)}% of your answers were written after 10 pm. Night owls, both of you.`);
   if (r.talked) noticed.push(`${n(r.talked, "card", "cards")} you'd already talked through in person.`);
   if (noticed.length) s.push({ key: "noticed", render: () => <div class="rs-plain">
     <Sticker tone="teal">And something you might not have noticed…</Sticker>
     {noticed.map(t => <p class="rs-line">{t}</p>)}
   </div> });
-  if (r.awards.length) s.push({ key: "awards", render: () => <div class="rs-plain">
-    <Sticker tone="wheat">Time to hand out some trophies…</Sticker>
-    <ul class="rs-awards">{r.awards.map(w => <li>
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 5h12v6a6 6 0 0 1-12 0zM10 7H6a4 4 0 0 0 4 6M22 7h4a4 4 0 0 1-4 6M16 17v5M11 27h10M13 22h6v5h-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-      <div><span class="hand rs-who">{w.who.name}</span><span class="rs-award">{w.title}</span><span class="rs-why">{w.why}</span></div>
+  if (r.signatures.length) s.push({ key: "signatures", render: () => <div class="rs-plain">
+    <Sticker tone="wheat">Your signatures</Sticker>
+    <ul class="rs-awards">{r.signatures.map(sg => <li>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 20l-3 9 7-3 7 3-3-9M16 9l1.2 2.6 2.8.3-2.1 1.9.6 2.8L16 15.2l-2.5 1.4.6-2.8-2.1-1.9 2.8-.3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      <div><span class="hand rs-who">{sg.person.name}</span>{sg.lines.map(([t, why]) => <><span class="rs-award">{t}</span><span class="rs-why">{why}</span></>)}</div>
     </li>)}</ul>
   </div> });
   const moments = [];
