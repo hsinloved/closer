@@ -53,11 +53,11 @@ function FoldCard({ year, to, open, settled, children }) {
 }
 
 // ---------------------------------------------------------------- writing
-function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed }) {
+function WriteStudio({ year, me, partner, data, mine, onClose, onSealed }) {
   const [stage, setStage] = useState(mine ? "open" : "closed"); // closed → unfolding → open → folding → enveloping → sealing → sealed
   const [text, setTextState] = useState(() => readDraft(year) || mine?.body || "");
   const [error, setError] = useState("");
-  const setText = t => { setTextState(t); if (!demo) writeDraft(year, t === mine?.body ? "" : t); };
+  const setText = t => { setTextState(t); writeDraft(year, t === mine?.body ? "" : t); };
   const settled = stage === "open";
   const fast = reduced();
   // While writing, fit the stage to the part of the screen above the keyboard (iPhone shrinks the "visual
@@ -83,15 +83,13 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
     if (!text.trim()) return;
     setError("");
     setStage("folding"); await wait(fast ? 0 : 850);
-    if (!demo) {
-      const body = text.trim();
-      const { error } = mine
-        ? await supabase.from("letters").update({ body }).eq("author_id", me.id).eq("season", year)
-        : await supabase.from("letters").insert({ couple_id: data.member.couple_id, author_id: me.id, season: year, body });
-      if (error) { setError(error.message); setStage("open"); return; }
-      writeDraft(year, "");
-      if (!mine) notify("letter", null);
-    }
+    const body = text.trim();
+    const { error } = mine
+      ? await supabase.from("letters").update({ body }).eq("author_id", me.id).eq("season", year)
+      : await supabase.from("letters").insert({ couple_id: data.member.couple_id, author_id: me.id, season: year, body });
+    if (error) { setError(error.message); setStage("open"); return; }
+    writeDraft(year, "");
+    if (!mine) notify("letter", null);
     setStage("enveloping"); await wait(fast ? 0 : 1000);
     setStage("sealing"); await wait(fast ? 0 : 1100);
     setStage("sealed");
@@ -100,7 +98,7 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
 
   const inEnvelope = ["enveloping", "sealing", "sealed"].includes(stage);
   return <div ref={stageRef} class={"letter-stage writing stage-" + stage + (keyboard ? " keyboard" : "")} role="dialog" aria-label={`A letter for ${partner.name}`}>
-    <div class="ls-bar"><span class="kicker">{demo ? "Preview · " : ""}A letter for {partner.name}</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
+    <div class="ls-bar"><span class="kicker">A letter for {partner.name}</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
     <div class="ls-scene">
       {inEnvelope && <Envelope from={data.member.name} to={partner.name} sealed={stage !== "enveloping"} seal={stage === "sealing" ? "stamp" : "intact"} flapOpen={stage === "enveloping"} />}
       <div class="ls-card">
@@ -120,7 +118,7 @@ function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed })
       {stage === "closed" && <button class="btn btn-primary btn-block" onClick={async () => { setStage("unfolding"); await wait(fast ? 0 : 1050); setStage("open"); }}>Open the card</button>}
       {stage === "open" && <>
         <button class="btn btn-primary btn-block" disabled={!text.trim()} onClick={seal}>{mine ? "Seal it again" : "Seal it"}</button>
-        <p class="note ls-note">{demo ? "In the preview, nothing is saved." : `${partner.name} can't read it until ${OPENS}. You can change it until then.`}</p>
+        <p class="note ls-note">{partner.name} can't read it until {OPENS}. You can change it until then.</p>
       </>}
       {stage === "sealed" && <>
         <p class="ls-done">Sealed. It opens on {OPENS}.</p>
@@ -165,29 +163,26 @@ function ReadStudio({ year, letter, from, to, onClose }) {
 }
 
 // ---------------------------------------------------------------- on Today
-// The envelope on Today, apart from the card you're answering. `demo` shows it as it will be, saving nothing.
-export function LetterTile({ data, me, partner, today, demo }) {
+// The envelope on Today, apart from the card you're answering.
+export function LetterTile({ data, me, partner, today }) {
   const year = letterYear(today);
   const state = lettersState(year, today);
-  const [letters, setLetters] = useState(demo ? [] : null);
+  const [letters, setLetters] = useState(null);
   const [partnerSealed, setPartnerSealed] = useState(false);
   const [studio, setStudio] = useState(null); // "write" | "read" | "mine"
   const load = useCallback(async () => {
-    if (demo) return;
     const [{ data: rows }, { data: sealed }] = await Promise.all([
       supabase.from("letters").select("author_id, body, updated_at").eq("season", year),
       supabase.rpc("letters_sealed", { p_season: year })
     ]);
     setLetters(rows || []);
     setPartnerSealed((sealed || []).some(s => (s.author_id ?? s) === partner.user_id));
-  }, [year, demo]);
+  }, [year]);
   useEffect(() => { if (state) load(); }, [Boolean(state), state?.open]);
   if (!state || !letters) return null;
 
   const mine = letters.find(l => l.author_id === me.id);
-  const theirs = demo && state.open
-    ? { body: `This is where ${partner.name}'s letter will be, from ${OPENS}. Break the seal and the card slides out and opens, just like this.` }
-    : letters.find(l => l.author_id === partner.user_id);
+  const theirs = letters.find(l => l.author_id === partner.user_id);
   if (state.open && !mine && !theirs) return null; // neither of you wrote one this time
 
   const close = () => { setStudio(null); load(); };
@@ -212,7 +207,7 @@ export function LetterTile({ data, me, partner, today, demo }) {
         {partnerSealed && <p class="lt-waiting"><span aria-hidden="true">✉︎</span> {partner.name} has sealed a letter for you.</p>}
       </>}
     </section>
-    {studio === "write" && <WriteStudio year={year} me={me} partner={partner} data={data} mine={mine} demo={demo} onClose={close} />}
+    {studio === "write" && <WriteStudio year={year} me={me} partner={partner} data={data} mine={mine} onClose={close} />}
     {studio === "read" && <ReadStudio year={year} letter={theirs.body} from={partner.name} to={data.member.name} onClose={close} />}
     {studio === "mine" && <ReadStudio year={year} letter={mine.body} from={data.member.name} to={partner.name} onClose={close} />}
   </>;
