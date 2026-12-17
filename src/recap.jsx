@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { META } from "../shared/deck.js";
 import { cardText } from "../shared/pick.js";
 import { studyArt } from "../shared/art.js";
+import { signaturesFor, LEVEL_PHRASE } from "../shared/signatures.js";
 
 const DAYS = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -29,26 +30,6 @@ const top = counts => Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
 function quotable(body) {
   const first = (body || "").trim().split(/(?<=[.!?])\s/)[0];
   return first.length >= 12 && first.length <= 160 ? first : null;
-}
-
-// What a level is about, for sentences like "Opens up most on the deep ones".
-const LEVEL_PHRASE = { know: "the easy openers", play: "the playful ones", world: "home, language and family", deep: "the deep ones",
-  ahead: "the what's-next questions", wild: "the wild cards", own: "your own questions" };
-// One person's signature, from their own answers only: when they like to write, and what they open up most about.
-function signatureOf(mine, rounds, tz) {
-  const lines = [];
-  if (mine.length >= 3) {
-    const buckets = { morning: 0, afternoon: 0, evening: 0, night: 0 };
-    for (const a of mine) { const h = localParts(a.created_at, tz).hour; buckets[h >= 5 && h < 12 ? "morning" : h >= 12 && h < 17 ? "afternoon" : h >= 17 && h < 22 ? "evening" : "night"]++; }
-    const when = top(buckets)[0];
-    lines.push({ morning: ["Morning writer", "Answers with the first coffee of the day."], afternoon: ["Afternoon writer", "A card in the middle of the day, like a postcard."],
-      evening: ["Evening writer", "The day's last thoughts, saved for you."], night: ["Night owl", "Writes when the world goes quiet."] }[when]);
-  }
-  const by = {};
-  for (const a of mine) { const lv = rounds.find(r => r.id === a.round_id)?.lv; if (!lv || lv === "season") continue; (by[lv] ||= []).push(words(a.body)); }
-  const avg = Object.entries(by).filter(([, w]) => w.length >= 2).map(([lv, w]) => [lv, w.reduce((x, y) => x + y, 0) / w.length]);
-  if (avg.length >= 2) { const lv = avg.sort((x, y) => y[1] - x[1])[0][0]; lines.push([`Opens up most on ${LEVEL_PHRASE[lv]}`, "That's where the longest answers live."]); }
-  return lines;
 }
 
 // Everything the story needs, from the cards of one year.
@@ -108,7 +89,7 @@ export function buildRecap(data, me, partner, year) {
     firstCard,
     // Signatures: two things that are just yours, each from your own answers only. Nothing here compares
     // one of you with the other; Closer is a game, not a scoreboard.
-    signatures: people.map(p => ({ person: p, lines: signatureOf(answers.filter(a => a.user_id === p.id), rounds, tz) })).filter(x => x.lines.length),
+    signatures: signaturesFor(people, answers, comments, rounds, tz),
     // Shared observations about the two of you together.
     longestLevel: (() => {
       const by = {};
