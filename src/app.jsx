@@ -3,6 +3,8 @@ import { supabase, configured, notify } from "./supabase.js";
 import { pushSupported, pushState, enablePush, disablePush, isStandalone, isIOS, keepPushFresh } from "./push.js";
 import { META, WILD, artFor } from "../shared/deck.js";
 import { pickCard, localDay, cardText } from "../shared/pick.js";
+import { seasonCard, daysUntilTogether, lettersState, christmasFor, recapReady, featuredRecapYear, yearOf, CARRY_IDX } from "../shared/season.js";
+import { Recap } from "./recap.jsx";
 
 export function App() {
   const [session, setSession] = useState(undefined);
@@ -110,7 +112,7 @@ function useCouple(me) {
   const load = useCallback(async () => {
     const { data: member } = await supabase.from("members").select("couple_id, name").eq("user_id", me.id).maybeSingle();
     if (!member) return setState({ loading: false, member: null });
-    const [couple, members, rounds, answers, comments, writing, saved, notes, seen, activity] = await Promise.all([
+    const [couple, members, rounds, answers, comments, writing, saved, notes, seen, activity, talked] = await Promise.all([
       supabase.from("couples").select("*").eq("id", member.couple_id).single(),
       supabase.from("members").select("user_id, name").eq("couple_id", member.couple_id),
       supabase.from("rounds").select("*").eq("couple_id", member.couple_id).order("created_at", { ascending: false }),
@@ -120,7 +122,8 @@ function useCouple(me) {
       supabase.from("saved").select("round_id"),
       supabase.from("notes").select("*"),
       supabase.from("seen").select("round_id, seen_at"),
-      supabase.rpc("partner_activity")
+      supabase.rpc("partner_activity"),
+      supabase.from("talked").select("*")
     ]);
     // Skipped cards stay out of sight, but are kept so the deck doesn't deal them again soon. A card whose question
     // went back to the pool (returned_at) is hidden: the question will come up again as a new card.
@@ -128,7 +131,8 @@ function useCouple(me) {
       rounds: (rounds.data || []).filter(r => !r.skipped_at && !r.returned_at), skipped: (rounds.data || []).filter(r => r.skipped_at),
       answers: answers.data || [], comments: comments.data || [], notes: notes.data || [], writing: writing.data || [],
       saved: new Set((saved.data || []).map(s => s.round_id)),
-      seen: new Map((seen.data || []).map(x => [x.round_id, x.seen_at])), activity: activity.data || [] });
+      seen: new Map((seen.data || []).map(x => [x.round_id, x.seen_at])), activity: activity.data || [],
+      talked: new Map((talked.data || []).map(t => [t.round_id, t])) });
   }, [me.id]);
 
   // Mark cards as seen: here at once, and in the database so every phone agrees.
@@ -148,6 +152,7 @@ function useCouple(me) {
       .on("postgres_changes", { event: "*", schema: "public", table: "answers" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "notes" }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "talked" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "writing" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "saved" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: `couple_id=eq.${coupleId}` }, load)
@@ -184,6 +189,7 @@ function newsLabel(item, me, partner) {
   if (item.kinds.has("answered")) parts.push(item.round.answered_by.includes(me.id) && !seenReveal(item.round.id) ? "Ready to reveal" : `${partner.name} answered`);
   if (item.kinds.has("comment")) parts.push("New comment");
   if (item.kinds.has("note")) parts.push("New note");
+  if (item.kinds.has("talked")) parts.push("Talked about it");
   return parts.join(" · ");
 }
 // A one-line summary for the catch-up panel: "Michael answered 3 cards · 2 new comments".
@@ -193,6 +199,7 @@ function newsSummary(news, partner) {
   if (n("answered")) parts.push(`${partner.name} answered ${plural(n("answered"), "card", "cards")}`);
   if (n("comment")) parts.push(plural(n("comment"), "new comment", "new comments"));
   if (n("note")) parts.push(plural(n("note"), "new note", "new notes"));
+  if (n("talked")) parts.push(`${plural(n("talked"), "card", "cards")} marked as talked about`);
   return parts.join(" · ");
 }
 
@@ -222,11 +229,16 @@ function useSeenWhenVisible(ref, on, see, id) {
   }, [on, id]);
 }
 
+// The end-of-year question, once dealt for that year (in late December or January).
+const carryCard = (data, year) => data.rounds.find(r => r.lv === "season" && r.idx === CARRY_IDX
+  && r.created_at.slice(0, 10) >= `${year}-12-01` && r.created_at.slice(0, 10) <= `${year + 1}-06-30`);
+
 function Home({ me }) {
   const [data, reload] = useCouple(me);
   useEffect(() => { keepPushFresh(me.id); pruneDrafts(); }, [me.id]);
   const [tab, setTab] = useState("today");
   const [focus, setFocus] = useState(null); // an earlier card opened from "Still open" or Ours
+  const [recapYear, setRecapYear] = useState(null); // the year whose recap is open
   const [, setSeen] = useState(0); // re-render the tab badge after a reveal
   if (data.loading) return <Frame />;
   if (!data.member) return <Pair onDone={reload} />;
@@ -235,10 +247,18 @@ function Home({ me }) {
   const newCount = newsFor(data).length;
   return <>
     <Frame right={partner && <span class="muted">with <span class="hand" style="font-size:22px;color:var(--accent-ink)">{partner.name}</span></span>}>
-      {tab === "today" && <Today me={me} data={data} partner={partner} reload={reload} onSeen={() => setSeen(n => n + 1)} focus={focus} setFocus={setFocus} />}
-      {tab === "ours" && <Ours me={me} data={data} partner={partner} reload={reload} onAnswer={id => { setFocus(id); setTab("today"); window.scrollTo(0, 0); }} />}
+      {tab === "today" && <Today me={me} data={data} partner={partner} reload={reload} onSeen={() => setSeen(n => n + 1)} focus={focus} setFocus={setFocus} onRecap={setRecapYear} />}
+      {tab === "ours" && <Ours me={me} data={data} partner={partner} reload={reload} onAnswer={id => { setFocus(id); setTab("today"); window.scrollTo(0, 0); }} onRecap={setRecapYear} />}
       {tab === "settings" && <Settings me={me} data={data} partner={partner} reload={reload} />}
     </Frame>
+    {recapYear && partner && <Recap data={data} me={me} partner={partner} year={recapYear} onClose={() => setRecapYear(null)}
+      carried={Boolean(carryCard(data, recapYear))}
+      onCarry={async () => {
+        // The last card of the year: deal it once (or open it if it's already there), then show it on Today.
+        let card = carryCard(data, recapYear);
+        if (!card) { const { data: round } = await supabase.rpc("deal_card", { p_couple: data.member.couple_id, p_lv: "season", p_idx: CARRY_IDX, p_day: null }); card = round; if (round) notify("drawn", round.id); await reload(); }
+        setRecapYear(null); setTab("today"); setFocus(card?.id || null); window.scrollTo(0, 0);
+      }} />}
     <nav class="tabs" aria-label="Sections">
       {[["today", "Today"], ["ours", "Ours"], ["settings", "Settings"]].map(([k, label]) =>
         <button class="tab" aria-current={tab === k ? "page" : undefined} onClick={() => { setTab(k); if (k === "today") setFocus(null); }}>{label}{k === "today" && (newCount > 0
@@ -290,7 +310,8 @@ const isWriting = (data, round, userId) => (data.writing || []).some(w => w.roun
 
 // Every card is dealt by the database: it may swap the suggested deck card for a question from your pool.
 async function draw(data, me, day) {
-  const card = pickCard(usedCards(data), Math.random, { recent: recentLevels(data) });
+  // On a Christmas-week day, the daily card is that day's special card; otherwise the usual shuffle.
+  const card = (day && seasonCard(day)) || pickCard(usedCards(data), Math.random, { recent: recentLevels(data) });
   const { data: round, error } = await supabase.rpc("deal_card", { p_couple: data.member.couple_id, p_lv: card.lv, p_idx: card.idx, p_day: day || null });
   if (error) return null; // someone else dealt today's card a moment ago: the reload picks it up
   notify("drawn", round.id);
@@ -372,27 +393,41 @@ function QuestionPool({ data, me, partner }) {
   </section>;
 }
 
-// "What's new": shown once on each phone after an update, until you tap "Got it". Bump NEWS_ID for the next one.
-const NEWS_ID = "2026-12-14", NEWS_KEY = "closer:news-seen";
-function WhatsNew() {
-  const [seen, setSeen] = useState(() => { try { return localStorage.getItem(NEWS_KEY) === NEWS_ID; } catch { return true; } });
-  if (seen) return null;
-  const done = () => { try { localStorage.setItem(NEWS_KEY, NEWS_ID); } catch {} setSeen(true); };
-  return <section class="panel news" aria-label="What's new">
-    <h2>New in Closer</h2>
-    <ul>
-      <li><b>Catch up at a glance.</b> "Since you were last here" lists every card your partner answered, commented on or added a note to. Tap one to open it.</li>
-      <li><b>New markers.</b> Cards with something new are marked in Ours, with a New filter, and the Today tab shows how many.</li>
-      <li><b>Fewer, better notifications.</b> If your partner does several things in a row, you get one notification that sums it up.</li>
-      <li><b>Also recently:</b> notes under your own answer after the reveal, filters by level in Ours, more questions and the Ahead level, and a more balanced mix of cards.</li>
-    </ul>
+// "What's new": each update is shown once on each phone, from its date (in your time zone), until you tap
+// "Got it". The newest update that has started and you haven't seen is the one shown.
+const NEWS = [
+  { id: "2026-12-14", from: "2026-12-14", title: "New in Closer", items: [
+    ["Catch up at a glance.", "\"Since you were last here\" lists every card your partner answered, commented on or added a note to. Tap one to open it."],
+    ["New markers.", "Cards with something new are marked in Ours, with a New filter, and the Today tab shows how many."],
+    ["Fewer, better notifications.", "If your partner does several things in a row, you get one notification that sums it up."]] },
+  { id: "2026-12-23", from: "2026-12-23", title: "Christmas apart", items: [
+    ["A card a day, until the 28th.", "Each day's card is a special one for the week you're apart."],
+    ["A letter, sealed until you're together.", "Write one each. Neither of you can read the other's until 28 December at 18:00."],
+    ["A countdown,", "right here on Today."],
+    ["We talked about it.", "For cards you've already discussed in person: mark them, with an optional one-line note, instead of writing answers."]] },
+  { id: "2026-12-28", from: "2026-12-28", title: "Your year together", recap: true, items: [
+    ["Our year in Closer.", "A look back at your year in cards: your numbers, a quote from each of you, an unofficial title and a few trophies. It comes back every year on 28 December."],
+    ["Your letters are open", "from 18:00 today."]] }
+];
+const NEWS_SEEN = "closer:news-seen-ids";
+const readNewsSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(NEWS_SEEN) || "[]").concat(localStorage.getItem("closer:news-seen") || [])); } catch { return new Set(); } };
+function WhatsNew({ today, onRecap }) {
+  const [seen, setSeen] = useState(readNewsSeen);
+  const news = [...NEWS].reverse().find(n => n.from <= today.day && !seen.has(n.id));
+  if (!news) return null;
+  const done = () => { const next = new Set(seen).add(news.id); try { localStorage.setItem(NEWS_SEEN, JSON.stringify([...next])); } catch {} setSeen(next); };
+  const recapYear = featuredRecapYear(today);
+  return <section class={"panel news" + (news.recap ? " news-recap" : "")} aria-label="What's new">
+    <h2>{news.title}</h2>
+    <ul>{news.items.map(([b, t]) => <li><b>{b}</b> {t}</li>)}</ul>
+    {news.recap && recapYear && <button class="btn btn-primary btn-block" onClick={() => { done(); onRecap(recapYear); }}>Open our {recapYear}</button>}
     <button class="btn btn-block" onClick={done}>Got it</button>
   </section>;
 }
 
 // Earlier cards you still haven't answered, from the last week (older ones are in Ours), newest first.
 const OPEN_DAYS = 7;
-const stillOpen = (data, me, current) => data.rounds.filter(r => r !== current && !r.answered_by.includes(me.id)
+const stillOpen = (data, me, current) => data.rounds.filter(r => r !== current && !r.answered_by.includes(me.id) && !data.talked?.has(r.id)
   && Date.now() - new Date(r.created_at) < OPEN_DAYS * 864e5);
 
 function StillOpen({ rounds, me, partner, onOpen }) {
@@ -407,7 +442,7 @@ function StillOpen({ rounds, me, partner, onOpen }) {
   </section>;
 }
 
-function Today({ me, data, partner, reload, onSeen, focus, setFocus }) {
+function Today({ me, data, partner, reload, onSeen, focus, setFocus, onRecap }) {
   const { couple, rounds, answers } = data;
   const today = localDay(couple.time_zone);
   const current = rounds[0];
@@ -437,11 +472,14 @@ function Today({ me, data, partner, reload, onSeen, focus, setFocus }) {
   // What's new elsewhere (the current card shows its own news, and is marked seen as you look at it).
   const news = newsFor(data).filter(n => n.round.id !== current.id);
   return <>
-    <WhatsNew />
+    <WhatsNew today={today} onRecap={onRecap} />
+    <RecapBanner today={today} data={data} onOpen={onRecap} />
+    <Countdown today={today} />
     <CatchUp news={news} data={data} me={me} partner={partner} onOpen={id => { setFocus(id); window.scrollTo(0, 0); }} />
     <SkippedDraft data={data} me={me} partner={partner} current={current} reload={reload} />
     <Round key={current.id} round={current} data={data} me={me} partner={partner} answers={answers} comments={data.comments} couple={couple} today={today}
     onDraw={() => draw(data, me).then(reload)} reload={reload} onSeen={onSeen} />
+    <Letters data={data} me={me} partner={partner} today={today} reload={reload} />
     <StillOpen rounds={stillOpen(data, me, current)} me={me} partner={partner} onOpen={id => { setFocus(id); window.scrollTo(0, 0); }} />
     <QuestionPool data={data} me={me} partner={partner} />
   </>;
@@ -519,8 +557,10 @@ function SaveCard({ round, data, me, reload }) {
 }
 
 function Card({ round, me, partner }) {
-  const wild = round.lv === "wild", m = round.lv === "own" ? { label: ownLabel(round, me, partner) } : wild ? WILD : META[round.lv];
-  return <article class={"card" + (wild ? " wild" : "")} aria-label="Card">
+  const wild = round.lv === "wild", season = round.lv === "season";
+  const m = round.lv === "own" ? { label: ownLabel(round, me, partner) } : wild ? WILD
+    : season ? { label: round.idx === CARRY_IDX ? "One more for the year" : "Christmas apart" } : META[round.lv];
+  return <article class={"card" + (wild || season ? " wild" : "") + (season ? " season" : "")} aria-label="Card">
     <div class="card-art" role="presentation" style={{ backgroundImage: artFor(round.lv, round.idx) }} />
     <div class="card-body">
       <div class="card-meta"><span>{m.label}</span><span>{round.day ? formatDay(round.day) : round.lv === "own" ? "" : "Drawn"}</span></div>
@@ -569,6 +609,11 @@ function Round({ round, older, data, me, partner, answers, comments, couple, tod
     setEditing(false); reload();
   };
   const reveal = () => { markSeen(round.id); setShown(true); onSeen(); };
+  // Talked about it in person: the card counts as done, written answers become optional.
+  const talked = data.talked?.get(round.id);
+  const [writeAnyway, setWriteAnyway] = useState(false);
+  const hideWriting = Boolean(talked) && !revealed && !writeAnyway;
+  const done = revealed || Boolean(talked);
   const nextLabel = couple.daily_enabled ? "Draw a bonus card" : "Draw the next card";
   const nextDaily = couple.daily_enabled && round.day === today.day;
 
@@ -578,10 +623,13 @@ function Round({ round, older, data, me, partner, answers, comments, couple, tod
     <p class="status"><span class={"dot" + (mine ? " on" : "")} />You {mine ? "answered" : "haven't answered yet"}
       <span class={"dot" + (partnerDone ? " on" : "")} style="margin-left:var(--s3)" /><span><span class="hand" style="font-size:20px">{partner.name}</span> {partnerDone ? "answered" : "hasn't yet"}</span></p>
 
-    {!older && !mine && !partnerDone && <SkipCard round={round} data={data} me={me} partner={partner} reload={reload}
+    {!revealed && <Talked round={round} data={data} me={me} partner={partner} reload={reload} />}
+    {hideWriting && <button class="link comment-add" onClick={() => setWriteAnyway(true)}>Write our answers anyway</button>}
+
+    {!older && !talked && !mine && !partnerDone && <SkipCard round={round} data={data} me={me} partner={partner} reload={reload}
       myDraft={Boolean(text.trim())} onSkipped={() => writeDraft(draftKey, "")} />}
 
-    {editing && !revealed && <form onSubmit={save} class="page">
+    {editing && !revealed && !hideWriting && <form onSubmit={save} class="page">
       <label class="sr-only" for="answer">Your answer</label>
       <textarea id="answer" class="textarea" maxLength={4000} placeholder="Write your answer…" value={text} onInput={e => setText(e.target.value)} />
       <button class="btn btn-primary btn-block" disabled={busy || !text.trim()}>{busy ? "Sealing…" : mine ? "Save changes" : partnerDone ? "Seal mine and reveal both" : "Seal my answer"}</button>
@@ -589,13 +637,14 @@ function Round({ round, older, data, me, partner, answers, comments, couple, tod
       {error && <p class="error" role="alert">{error}</p>}
     </form>}
 
-    {mine && !editing && !revealed && <>
+    {mine && !editing && !revealed && !hideWriting && <>
       <Answer name="You" body={mine.body} />
       <div class="answer sealed"><span class="hand" style="font-size:22px">{partner.name}</span><p>Sealed until {partner.name} answers. We'll let them know it's their turn.</p></div>
       <button class="btn btn-ghost" onClick={() => setEditing(true)}>Edit my answer</button>
     </>}
 
     {revealed && !shown && <button class="btn btn-primary btn-block" onClick={reveal}>You've both answered. Reveal</button>}
+    {revealed && talked && <Talked round={round} data={data} me={me} partner={partner} reload={reload} />}
     {revealed && shown && <div class="page">
       <Answer name={partner.name} body={theirs?.body} reveal />
       <TheirNote round={round} partner={partner} notes={data.notes} />
@@ -605,9 +654,123 @@ function Round({ round, older, data, me, partner, answers, comments, couple, tod
       <TheirComment round={round} partner={partner} comments={comments} />
     </div>}
 
-    {!older && (revealed || !couple.daily_enabled) && <button class="btn btn-block" onClick={onDraw}>{nextLabel}</button>}
-    {!older && revealed && nextDaily && <p class="note">Tomorrow's card arrives at {String(couple.daily_hour).padStart(2, "0")}:00.</p>}
+    {!older && (done || !couple.daily_enabled) && <button class="btn btn-block" onClick={onDraw}>{nextLabel}</button>}
+    {!older && done && nextDaily && <p class="note">Tomorrow's card arrives at {String(couple.daily_hour).padStart(2, "0")}:00.</p>}
   </>;
+}
+
+// ---------------------------------------------------------------- we talked about it
+// For cards you've already discussed in person: mark it, with an optional one-line note, instead of writing answers.
+function Talked({ round, data, me, partner, reload }) {
+  const talked = data.talked?.get(round.id);
+  const [open, setOpen] = useState(false), [note, setNote] = useState(talked?.note || "");
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const save = async e => {
+    e.preventDefault(); setBusy(true); setError("");
+    const value = note.trim() || null;
+    const { error } = talked
+      ? await supabase.from("talked").update({ note: value }).eq("round_id", round.id)
+      : await supabase.from("talked").insert({ round_id: round.id, marked_by: me.id, note: value });
+    setBusy(false);
+    if (error) return setError(error.message);
+    setOpen(false); reload();
+  };
+  const undo = async () => {
+    if (!window.confirm("Unmark this card? It goes back to waiting for your answers.")) return;
+    const { error } = await supabase.from("talked").delete().eq("round_id", round.id);
+    if (error) setError(error.message); else { setNote(""); reload(); }
+  };
+  if (open) return <form onSubmit={save} class="talked-form">
+    <div class="field"><label for={`t-${round.id}`}>A line to remember it by (optional)</label>
+      <input id={`t-${round.id}`} class="input" maxLength={140} placeholder="e.g. Over dinner on Sunday" value={note} onInput={e => setNote(e.target.value)} /></div>
+    <div class="row">
+      <button class="btn btn-primary" disabled={busy}>{busy ? "Saving…" : talked ? "Save" : "Mark as talked about"}</button>
+      <button type="button" class="btn btn-ghost" onClick={() => { setOpen(false); setNote(talked?.note || ""); setError(""); }}>Cancel</button>
+    </div>
+    {error && <p class="error" role="alert">{error}</p>}
+  </form>;
+  if (talked) return <div class="talked">
+    <span class="kicker">We talked about it in person</span>
+    {talked.note && <p>{talked.note}</p>}
+    <span class="talked-by">Marked by {talked.marked_by === me.id ? "you" : partner.name}</span>
+    <div class="comment-actions"><button class="link" onClick={() => setOpen(true)}>{talked.note ? "Edit the line" : "Add a line"}</button><button class="link" onClick={undo}>Unmark</button></div>
+    {error && <p class="error" role="alert">{error}</p>}
+  </div>;
+  return <button class="link talked-add" onClick={() => setOpen(true)}>We talked about it</button>;
+}
+
+// ---------------------------------------------------------------- the Christmas week
+function Countdown({ today }) {
+  const n = daysUntilTogether(today.day);
+  if (n === null) return null;
+  return <p class="countdown"><span class="countdown-star" aria-hidden="true">✦</span>
+    {n === 0 ? "Together again today." : n === 1 ? "Together again tomorrow." : `${n} days until you're together again.`}</p>;
+}
+
+// One letter each, sealed until 28 December at 18:00. Shown from the 23rd until the end of January.
+function Letters({ data, me, partner, today, reload }) {
+  const year = today.day.slice(5, 7) === "01" ? yearOf(today.day) - 1 : yearOf(today.day);
+  const state = lettersState(year, today);
+  const [letters, setLetters] = useState(null);
+  const loadLetters = useCallback(async () => {
+    const { data: rows } = await supabase.from("letters").select("author_id, body, updated_at").eq("season", year);
+    setLetters(rows || []);
+  }, [year]);
+  useEffect(() => { if (state) loadLetters(); }, [Boolean(state), state?.open]);
+  const mine = letters?.find(l => l.author_id === me.id), theirs = letters?.find(l => l.author_id === partner.user_id);
+  const draftKey = `letter:${year}`;
+  const [text, setText] = useDraft(draftKey, mine?.body || "");
+  const [editing, setEditing] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  useEffect(() => { if (mine && !text) setText(mine.body); }, [mine?.body]);
+  if (!state || !letters) return null;
+
+  const save = async e => {
+    e.preventDefault(); setBusy(true); setError("");
+    const body = text.trim();
+    const { error } = mine
+      ? await supabase.from("letters").update({ body }).eq("author_id", me.id).eq("season", year)
+      : await supabase.from("letters").insert({ couple_id: data.member.couple_id, author_id: me.id, season: year, body });
+    setBusy(false);
+    if (error) return setError(error.message);
+    writeDraft(draftKey, "");
+    if (!mine) notify("letter", null);
+    setEditing(false); loadLetters();
+  };
+
+  if (state.open && !letters.length) return null; // neither of you wrote one this time
+  if (state.open) return <section class="panel letters" aria-label="Your letters">
+    <h2>Your letters are open</h2>
+    {theirs ? <div class="letter"><span class="hand letter-from">From {partner.name}</span><p>{theirs.body}</p></div>
+      : <p class="note">{partner.name} didn't write one this time.</p>}
+    {mine && <details class="letter-mine"><summary>Your letter to {partner.name}</summary><p>{mine.body}</p></details>}
+  </section>;
+
+  const opens = "28 December at 18:00";
+  return <section class="panel letters" aria-label="A letter for when you're together">
+    <h2>A letter, sealed until you're together</h2>
+    {mine && !editing ? <>
+      <p class="note">Your letter to {partner.name} is sealed. It opens on {opens}, for both of you.</p>
+      <button class="link" onClick={() => setEditing(true)}>Read or change it</button>
+    </> : <form onSubmit={save} class="page">
+      <p class="note">Write to {partner.name} while you're apart. Neither of you can read the other's until {opens}.</p>
+      <label class="sr-only" for="letter">Your letter</label>
+      <textarea id="letter" class="textarea letter-input" maxLength={6000} placeholder={`Dear ${partner.name},`} value={text} onInput={e => setText(e.target.value)} />
+      <button class="btn btn-primary btn-block" disabled={busy || !text.trim()}>{busy ? "Sealing…" : mine ? "Save changes" : "Seal my letter"}</button>
+      {mine && <button type="button" class="btn btn-ghost" onClick={() => { setText(mine.body); setEditing(false); }}>Cancel</button>}
+      {error && <p class="error" role="alert">{error}</p>}
+    </form>}
+  </section>;
+}
+
+// The recap, featured on Today from 28 December to the end of January.
+function RecapBanner({ today, data, onOpen }) {
+  const year = featuredRecapYear(today);
+  if (!year || !data.rounds.some(r => yearOf(r.created_at.slice(0, 10)) === year)) return null;
+  return <button class="recap-banner" onClick={() => onOpen(year)}>
+    <span class="recap-banner-k">Closer · {year}</span>
+    <span class="recap-banner-t">Your {year} together is ready</span>
+    <span class="recap-banner-cta">Open it →</span>
+  </button>;
 }
 
 function Answer({ name, body, reveal }) {
@@ -721,7 +884,7 @@ const LEVEL_FILTERS = [["all", "All levels"], ["know", "Know"], ["play", "Play"]
 const LEVEL_KEY = "closer:ours-level";
 const readLevel = () => { try { const f = localStorage.getItem(LEVEL_KEY); return LEVEL_FILTERS.some(([k]) => k === f) ? f : "all"; } catch { return "all"; } };
 
-function Ours({ me, data, partner, reload, onAnswer }) {
+function Ours({ me, data, partner, reload, onAnswer, onRecap }) {
   const { rounds, answers, comments } = data;
   const [filter, setFilterState] = useState(readFilter);
   const setFilter = f => { setFilterState(f); try { localStorage.setItem(FILTER_KEY, f); } catch {} };
@@ -735,7 +898,11 @@ function Ours({ me, data, partner, reload, onAnswer }) {
   const shown = useLevel ? byKind.filter(r => r.lv === level) : byKind;
   const counts = { new: news.length, own: rounds.filter(r => r.lv === "own").length, saved: rounds.filter(r => data.saved.has(r.id)).length };
   const levelCounts = Object.fromEntries(LEVEL_FILTERS.map(([k]) => [k, k === "all" ? 0 : byKind.filter(r => r.lv === k).length]));
+  // Every year's recap stays here once it's ready (from 28 December).
+  const today = localDay(data.couple.time_zone);
+  const years = [...new Set(rounds.map(r => yearOf(r.created_at.slice(0, 10))))].filter(y => recapReady(y, today)).sort((a, b) => b - a);
   return <div class="history">
+    {years.length > 0 && <div class="recap-links">{years.map(y => <button class="chip" onClick={() => onRecap(y)}>✦ Our {y}</button>)}</div>}
     <div class="chips" role="group" aria-label="Show">
       {OURS_FILTERS.map(([k, label]) => <button class="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
         {label}{counts[k] > 0 && <span class="chip-count">{counts[k]}</span>}</button>)}
@@ -758,14 +925,15 @@ function OursEntry({ r, data, me, partner, reload, onAnswer, news }) {
     return <section class={"entry" + (news ? " entry-new" : "")} ref={ref}>
       {news && <span class="new-tag"><span class="new-dot" aria-hidden="true" />New · {newsLabel(news, me, partner)}</span>}
       <div class="entry-head">
-        <span class="kicker">{r.lv === "own" ? <span class="tag">{ownLabel(r, me, partner)}</span> : r.lv === "wild" ? "Wild" : META[r.lv].name} · {r.day ? formatDay(r.day) : formatDay(r.created_at.slice(0, 10))}</span>
+        <span class="kicker">{r.lv === "own" ? <span class="tag">{ownLabel(r, me, partner)}</span> : r.lv === "wild" ? "Wild" : r.lv === "season" ? "Season" : META[r.lv].name} · {r.day ? formatDay(r.day) : formatDay(r.created_at.slice(0, 10))}</span>
         <SaveCard round={r} data={data} me={me} reload={reload} />
       </div>
       <p class="entry-q">{cardText(r)}</p>
       {theirs && <Answer name={partner.name} body={theirs.body} />}
       {theirs && mine && <TheirNote round={r} partner={partner} notes={data.notes} />}
       {theirs && mine && <MyComment round={r} me={me} partner={partner} comments={comments} reload={reload} />}
-      {mine ? <Answer name="You" body={mine.body} /> : <button class="btn btn-ghost answer-it" onClick={() => onAnswer(r.id)}>Answer it</button>}
+      {data.talked?.has(r.id) && <Talked round={r} data={data} me={me} partner={partner} reload={reload} />}
+      {mine ? <Answer name="You" body={mine.body} /> : !data.talked?.has(r.id) && <button class="btn btn-ghost answer-it" onClick={() => onAnswer(r.id)}>Answer it</button>}
       {theirs && mine && <MyNote round={r} me={me} notes={data.notes} reload={reload} />}
       {theirs && mine && <TheirComment round={r} partner={partner} comments={comments} />}
       {mine && !theirs && partner && <p class="note">{r.answered_by.includes(partner.user_id) ? "Sealed" : `Waiting for ${partner.name}`}.</p>}

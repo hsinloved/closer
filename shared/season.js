@@ -1,0 +1,40 @@
+// The end of the year in Closer: the Christmas week, the sealed letters and the yearly recap.
+// Dates are in the couple's time zone (day strings like "2026-12-23", from localDay).
+
+// Christmas apart, 2026: one special card a day from the 23rd to the 28th (season cards 0–5), a letter each,
+// sealed until the 28th at 18:00, and a countdown. Add another year here to run it again.
+export const CHRISTMAS = { 2026: { from: "2026-12-23", to: "2026-12-28", label: "Christmas apart" } };
+export const LETTERS_OPEN = { month: 12, day: 28, hour: 18 }; // matches letters_open_at() in the database
+export const CARRY_IDX = 6; // "What's one question you want us to carry into the new year?"
+
+export const yearOf = day => Number(day.slice(0, 4));
+export const christmasFor = day => { const c = CHRISTMAS[yearOf(day)]; return c && day >= c.from && day <= c.to ? c : null; };
+// The special card for a Christmas-week day, or null on any other day.
+export function seasonCard(day) {
+  const c = christmasFor(day);
+  if (!c) return null;
+  return { lv: "season", idx: Math.round((Date.parse(day) - Date.parse(c.from)) / 864e5) };
+}
+// Days until the two of you are together again (the last day of the week), during the week only.
+export function daysUntilTogether(day) {
+  const c = christmasFor(day);
+  return c ? Math.round((Date.parse(c.to) - Date.parse(day)) / 864e5) : null;
+}
+// Letters: written during the week, open on the 28th at 18:00 (local), readable until the end of January.
+export function lettersState(year, today) {
+  const c = CHRISTMAS[year];
+  if (!c) return null;
+  const opensDay = `${year}-12-${String(LETTERS_OPEN.day).padStart(2, "0")}`;
+  const open = today.day > opensDay || (today.day === opensDay && today.hour >= LETTERS_OPEN.hour);
+  const showing = today.day >= c.from && today.day <= `${year + 1}-01-31`;
+  return showing ? { open, opensDay } : null;
+}
+// The recap for a year is ready from 28 December, and stays in Ours from then on.
+export const recapReady = (year, today) => today.day >= `${year}-12-28`;
+// Which year's recap to feature on Today: from 28 Dec to the end of January.
+export function featuredRecapYear(today) {
+  const y = yearOf(today.day);
+  if (today.day >= `${y}-12-28`) return y;
+  if (today.day <= `${y}-01-31`) return y - 1;
+  return null;
+}

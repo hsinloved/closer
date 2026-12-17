@@ -80,6 +80,21 @@ function study(lv, idx) {
   const fieldA = `<rect width="${W}" height="${H}" fill="url(#pa)"/>`, fieldB = `<rect width="${W}" height="${H}" fill="url(#pb)"/>`;
   const angle = between(R, 28, 62) * (R() < 0.5 ? 1 : -1);
 
+  if (lv === "season") {
+    // Winter: the two presences as rings under falling snow, the overlap lit like a window, one star above.
+    const [a, b] = place(R, rA * 0.88, rB * 0.88, between(R, 0.58, 0.72));
+    const snow = [...Array(110)].map(() => { const r = between(R, 0.4, 1.5); return `<circle cx="${n2(between(R, M, W - M))}" cy="${n2(between(R, M, H - M))}" r="${n2(r)}" fill="#efe6dd" fill-opacity="${n2(between(R, 0.18, 0.6))}"/>`; }).join("");
+    const A = circle(a, rA * 0.88), B = circle(b, rB * 0.88);
+    const sx = (a[0] + b[0]) / 2 + between(R, -30, 30), sy = Math.max(M + 10, Math.min(a[1], b[1]) - Math.max(rA, rB) * 0.95);
+    const star = `<path d="M${n2(sx)} ${n2(sy - 9)}L${n2(sx + 2.4)} ${n2(sy - 2.4)}L${n2(sx + 9)} ${n2(sy)}L${n2(sx + 2.4)} ${n2(sy + 2.4)}L${n2(sx)} ${n2(sy + 9)}L${n2(sx - 2.4)} ${n2(sy + 2.4)}L${n2(sx - 9)} ${n2(sy)}L${n2(sx - 2.4)} ${n2(sy - 2.4)}Z" fill="${WHEAT}"/>`;
+    return plate({
+      A, B, defs: "", wheat: WHEAT, under: snow,
+      fillA: rings(a, rA * 0.88, "#c4614c", 5.5, 0.65), fillB: rings(b, rB * 0.88, "#7fb3b7", 5.5, 0.65),
+      outA: outline(A, "#c4614c", 0.9), outB: outline(B, "#7fb3b7", 0.9),
+      over: star, markColor: WHEAT, markOpacity: 0.4, centre: a
+    });
+  }
+
   if (lv === "wild") {
     // After dark: the same two bodies as outlines in a field of points, joined by one hairline.
     const [a, b] = place(R, rA * 0.9, rB * 0.9, between(R, 0.55, 0.72));

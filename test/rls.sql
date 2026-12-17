@@ -599,6 +599,65 @@ exception when insufficient_privilege then raise notice 'ok: signed-out visitors
 end $$;
 reset role;
 
+-- End of the year: seasonal cards, letters, talked about it ------------------------
+-- Seasonal cards are never swapped for a pool question, even with a full pool.
+select pg_temp.as_user(:A);
+insert into public.pool_questions (couple_id, author_id, question) select public.my_couple(), auth.uid(), 'Pool ' || g from generate_series(1, 3) g
+  on conflict do nothing;
+reset role;
+select pg_temp.as_user(:A);
+select format('select public.deal_card(%L, %L, %s::smallint)', current_setting('my.couple'), 'season', i % 6) from generate_series(1, 20) i \gexec
+reset role;
+select pg_temp.check((select count(*) = 20 from public.rounds where lv = 'season'), 'seasonal cards are dealt as themselves, never swapped for the pool');
+
+-- Letters: sealed until 28 Dec 18:00; 2099's are still sealed, 2025's are long open.
+select pg_temp.as_user(:A);
+insert into public.letters (couple_id, author_id, season, body) values (public.my_couple(), auth.uid(), 2099, 'Dear B');
+update public.letters set body = 'Dear B, changed' where season = 2099;
+select pg_temp.check((select body = 'Dear B, changed' from public.letters where season = 2099), 'you can write and change your letter before they open');
+do $$ begin
+  insert into public.letters (couple_id, author_id, season, body) values (public.my_couple(), auth.uid(), 2025, 'too late');
+  raise exception 'FAILED: wrote a letter after they opened';
+exception when insufficient_privilege then raise notice 'ok: no writing letters once they have opened';
+end $$;
+reset role;
+insert into public.letters (couple_id, author_id, season, body) select couple_id, user_id, 2025, 'An old letter from B' from public.members where user_id = :B;
+select pg_temp.as_user(:B);
+select pg_temp.check((select count(*) = 0 from public.letters where season = 2099), 'your partner cannot read your letter before it opens');
+reset role;
+select pg_temp.as_user(:A);
+select pg_temp.check((select body = 'An old letter from B' from public.letters where season = 2025), 'once letters open, you can read your partner''s');
+update public.letters set body = 'rewritten' where season = 2025;
+reset role;
+select pg_temp.check((select body = 'An old letter from B' from public.letters where season = 2025), 'an opened letter can no longer be changed');
+select pg_temp.as_user(:X);
+select pg_temp.check((select count(*) = 0 from public.letters), 'strangers read no letters');
+reset role;
+
+-- Talked about it: either of you can mark it and change the note; it shows up as partner news.
+select pg_temp.as_user(:A);
+insert into public.talked (round_id, marked_by, note) values (:'s2', auth.uid(), 'Over dinner');
+reset role;
+select pg_temp.as_user(:B);
+select pg_temp.check((select note = 'Over dinner' from public.talked where round_id = :'s2'), 'your partner sees what you talked about');
+update public.talked set note = 'Over dinner, at length' where round_id = :'s2';
+select pg_temp.check((select note like '%at length' from public.talked where round_id = :'s2'), 'either of you can change the note');
+select pg_temp.check(exists (select 1 from public.partner_activity() where round_id = :'s2' and kind = 'talked'), 'a card your partner marked as talked about is news');
+do $$ begin
+  insert into public.talked (round_id, marked_by) values ((select id from public.rounds where lv = 'season' limit 1), 'aaaaaaaa-0000-0000-0000-000000000001');
+  raise exception 'FAILED: marked as the partner';
+exception when insufficient_privilege then raise notice 'ok: you cannot mark a card as your partner';
+end $$;
+reset role;
+select pg_temp.as_user(:X);
+select pg_temp.check((select count(*) = 0 from public.talked), 'strangers see nothing you talked about');
+do $$ begin
+  insert into public.talked (round_id, marked_by) values (current_setting('my.s2')::uuid, auth.uid());
+  raise exception 'FAILED: a stranger marked your card';
+exception when insufficient_privilege then raise notice 'ok: strangers cannot mark your cards';
+end $$;
+reset role;
+
 -- Reset pairing ---------------------------------------------------------------
 -- X (Eve, alone in her own couple) cannot touch A and B's pair; resetting only ever removes your own.
 select pg_temp.as_user(:X);
