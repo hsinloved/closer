@@ -35,7 +35,7 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return json(res, 405, { error: "POST only" });
   const token = (req.headers.authorization || "").replace(/^Bearer /, "");
   const { round_id: roundId, event } = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
-  if (!token || !["answered", "commented", "noted", "drawn", "skipped", "restored", "joined", "test"].includes(event) || (["answered", "commented", "noted", "drawn", "skipped", "restored"].includes(event) && !roundId)) return json(res, 400, { error: "token, event and round_id are required" });
+  if (!token || !["answered", "commented", "noted", "drawn", "skipped", "restored", "joined", "letter", "test"].includes(event) || (["answered", "commented", "noted", "drawn", "skipped", "restored"].includes(event) && !roundId)) return json(res, 400, { error: "token, event and round_id are required" });
 
   const db = admin();
   const { data: auth, error: authError } = await db.auth.getUser(token);
@@ -53,6 +53,17 @@ export default async function handler(req, res) {
     if (!partner) return json(res, 200, { sent: 0, reason: "no partner yet" });
     if (new Date(mine.created_at) < new Date(partner.created_at) || Date.now() - new Date(mine.created_at) > 10 * 60 * 1000) return json(res, 409, { error: "Not a new pairing" });
     return json(res, 200, await pushTo(db, [partner.user_id], { title: `${mine.name} joined you on Closer`, body: "You're paired. Open Closer for your first card.", tag: "paired", url: "/" }));
+  }
+
+  // You sealed your Christmas letter: tell your partner it's waiting (never what it says).
+  if (event === "letter") {
+    const { data: mine } = await db.from("members").select("couple_id, name").eq("user_id", me).maybeSingle();
+    if (!mine) return json(res, 403, { error: "Not paired" });
+    const { data: letter } = await db.from("letters").select("created_at").eq("author_id", me).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (!letter || Date.now() - new Date(letter.created_at) > 10 * 60 * 1000) return json(res, 409, { error: "No new letter" });
+    const { data: partner } = await db.from("members").select("user_id").eq("couple_id", mine.couple_id).neq("user_id", me).maybeSingle();
+    if (!partner) return json(res, 200, { sent: 0, reason: "no partner yet" });
+    return json(res, 200, await pushTo(db, [partner.user_id], { title: `${mine.name} wrote you a letter`, body: "It's sealed until 28 December at 18:00.", tag: "letter", url: "/" }));
   }
 
   const { data: round } = await db.from("rounds").select("id, couple_id, lv, day, drawn_by, written_by, answered_by, restored_by, restored_at").eq("id", roundId).single();

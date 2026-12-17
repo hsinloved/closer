@@ -309,6 +309,15 @@ const Q = {
   "What do you need to feel sure of before our next big step?",
   "What's one conversation we haven't had yet that we should?",
   "What does the next year look like for us if it goes well?"
+ ],
+ "season": [
+  "What's one Christmas tradition you'd love us to start together?",
+  "Describe where you are right now: the room, the smells, the sounds.",
+  "If I were there today, what would you give me, or do with me?",
+  "What's something from your family's Christmas you'd want me to be part of one day?",
+  "What have you missed most about our ordinary days this week?",
+  "What do you want to do first when we see each other?",
+  "What's one question you want us to carry into the new year?"
  ]
 };
 const META = {
@@ -318,6 +327,8 @@ const META = {
   deep: { num: "04", name: "Deeper", desc: "Slow down. Real answers only.", label: "Level 04 · Deeper", bg: "var(--card-face)", fg: "var(--card-ink)" },
   // Ahead is dealt in the app only: the questions to talk through before the next step (a home, a country, a marriage).
   ahead: { num: "05", name: "Ahead", desc: "Before the next step: home, money, family, plans.", label: "Level 05 · Ahead", bg: "var(--card-face)", fg: "var(--card-ink)" },
+  // Seasonal cards: the Christmas week (0–5) and the end-of-year question (6). Never in the regular shuffle.
+  season: { num: "", name: "Season", desc: "", label: "Christmas apart", bg: "#2b2627", fg: "var(--color-text)" },
   mix:  { num: "06", name: "Mix", desc: "Shuffle all four levels.", label: "Mix" }
 };
 const JORDER = ["know", "play", "world", "deep"];
