@@ -119,6 +119,13 @@ export function buildRecap(data, me, partner, year) {
   };
 }
 
+// Colour the phone's status bar (and what shows under it) to match an overlay; null puts the app's colour back.
+function statusBar(color) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", color || "#231f20");
+  document.documentElement.style.background = color || "";
+}
+
 // ---------------------------------------------------------------- the story
 function NameWall({ names }) {
   const line = `${names.join(" & ")} · `.repeat(6);
@@ -254,16 +261,19 @@ export function Recap({ data, me, partner, year, onClose, onCarry, carried, prev
   useEffect(() => {
     const key = e => { if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", key); document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", key); document.body.style.overflow = ""; };
+    return () => { document.removeEventListener("keydown", key); document.body.style.overflow = ""; statusBar(null); };
   }, []);
   const s = slides[i];
+  // The status bar takes the colour of the slide behind it (dark on the name wall, paper elsewhere).
+  useEffect(() => { statusBar(s.wall ? "#231f20" : "#ebe4da"); }, [s.wall]);
   const tap = e => { if (s.finale || e.target.closest("button, a")) return; const x = e.clientX / window.innerWidth; go(x < 0.3 ? -1 : 1); };
   return <div class={"recap" + (s.wall ? " recap-wall" : "")} role="dialog" aria-label={`Our ${year}`} ref={ref} onClick={tap}>
     {s.wall && <NameWall names={r.people.map(p => p.name)} />}
     <header class="recap-top">
       <span class="logo recap-logo">Closer</span>
       <span class="recap-dots" aria-label={`${i + 1} of ${slides.length}`}>{slides.map((_, k) => <i class={k === i ? "on" : k < i ? "past" : ""} />)}</span>
-      <span class="recap-whose">{r.people.map(p => p.name.toUpperCase()).join(" & ")}'S {year}</span>
+      <span class="recap-whose">Our {year}</span>
+      <button class="recap-close" aria-label="Close" onClick={e => { e.stopPropagation(); onClose(); }}>×</button>
     </header>
     <main class={`recap-slide ${dir > 0 ? "turn-in" : "turn-back"}`} key={s.key}>
       {s.finale ? <Finale r={r} onCarry={onCarry} onClose={onClose} carried={carried} preview={preview} /> : s.render(() => go(1))}
@@ -272,6 +282,5 @@ export function Recap({ data, me, partner, year, onClose, onCarry, carried, prev
       <button class="recap-arrow" aria-label="Back" onClick={e => { e.stopPropagation(); go(-1); }}>←</button>
       <button class="recap-arrow" aria-label="Next" onClick={e => { e.stopPropagation(); go(1); }}>→</button>
     </nav>}
-    <button class="recap-close" aria-label="Close" onClick={e => { e.stopPropagation(); onClose(); }}>×</button>
   </div>;
 }
