@@ -787,7 +787,7 @@ function ChristmasPreview({ data, me, partner, onClose }) {
   const letters = lettersState(2026, today);
   useEffect(() => { document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = ""; }; }, []);
   return <div class="preview" role="dialog" aria-label="Preview: Christmas apart">
-    <div class="preview-bar"><span class="kicker">Preview · Christmas apart</span><button class="recap-close" style="position:static" aria-label="Close" onClick={onClose}>×</button></div>
+    <div class="preview-bar"><span class="kicker">Preview · Christmas apart</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
     <div class="chips" role="group" aria-label="Day">{days.map(d => <button class="chip chip-small" aria-pressed={d === day} onClick={() => setDay(d)}>{formatDay(d)}</button>)}</div>
     {day === "2026-12-28" && <label class="switch"><span>After 18:00</span><input type="checkbox" checked={evening} onChange={e => setEvening(e.target.checked)} /></label>}
     <div class="page preview-body">
