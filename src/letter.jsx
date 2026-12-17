@@ -1,0 +1,200 @@
+// The Christmas letter, as a card in an envelope. On Today it's only an envelope; open it and the card unfolds to
+// write inside, then folds, slides into its envelope and gets a wax seal. On 28 December at 18:00 the other
+// envelope can be opened: the seal breaks, the card slides out and unfolds. Everything here is CSS 3D and timing.
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { supabase, notify } from "./supabase.js";
+import { studyArt } from "../shared/art.js";
+import { lettersState, yearOf } from "../shared/season.js";
+
+const OPENS = "28 December at 18:00";
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+const initial = name => (name || "?").trim().charAt(0).toUpperCase();
+// Drafts of the letter, kept on this phone until it's sealed.
+const draftKey = year => `closer:draft:letter:${year}`;
+const readDraft = year => { try { const d = JSON.parse(localStorage.getItem(draftKey(year)) || "null"); return d?.text || ""; } catch { return ""; } };
+const writeDraft = (year, text) => { try { text ? localStorage.setItem(draftKey(year), JSON.stringify({ text, at: Date.now() })) : localStorage.removeItem(draftKey(year)); } catch {} };
+
+// The season whose letters are showing: December's, until the end of January.
+export const letterYear = today => (today.day.slice(5, 7) === "01" ? yearOf(today.day) - 1 : yearOf(today.day));
+
+// ---------------------------------------------------------------- the pieces
+function Envelope({ from, to, sealed, flapOpen, seal = "intact", small, onClick, label }) {
+  const Tag = onClick ? "button" : "div";
+  return <Tag class={"env" + (small ? " env-small" : "") + (flapOpen ? " flap-open" : "")} onClick={onClick} aria-label={label}>
+    <span class="env-back" />
+    <span class="env-flap" />
+    <span class="env-pocket" />
+    {!small && <span class="env-to"><span class="hand">{to}</span></span>}
+    {sealed && <span class={"env-seal seal-" + seal} aria-hidden="true"><span class="hand">{initial(from)}</span></span>}
+  </Tag>;
+}
+
+function CardCover({ year, to }) {
+  return <div class="lc-front">
+    <div class="lc-frame">
+      <div class="lc-art" style={{ backgroundImage: studyArt("season", year % 7 + 2) }} />
+      <p class="lc-title">Christmas apart</p>
+      <p class="lc-year">{year}</p>
+      <p class="hand lc-for">for {to}</p>
+    </div>
+  </div>;
+}
+
+// The card: a cover hinged at the top over the inside page. `open` unfolds it.
+function FoldCard({ year, to, open, settled, children }) {
+  return <div class={"lc" + (open ? " lc-open" : "") + (settled ? " lc-settled" : "")}>
+    <div class="lc-inside">{children}</div>
+    <div class="lc-cover">
+      <CardCover year={year} to={to} />
+      <div class="lc-back"><div class="lc-back-art" style={{ backgroundImage: studyArt("season", year % 7 + 5) }} /><p class="hand">Merry Christmas</p></div>
+    </div>
+  </div>;
+}
+
+// ---------------------------------------------------------------- writing
+function WriteStudio({ year, me, partner, data, mine, demo, onClose, onSealed }) {
+  const [stage, setStage] = useState(mine ? "open" : "closed"); // closed → unfolding → open → folding → enveloping → sealing → sealed
+  const [text, setTextState] = useState(() => readDraft(year) || mine?.body || "");
+  const [error, setError] = useState("");
+  const setText = t => { setTextState(t); if (!demo) writeDraft(year, t === mine?.body ? "" : t); };
+  const settled = stage === "open";
+  const fast = reduced();
+
+  const seal = async () => {
+    if (!text.trim()) return;
+    setError("");
+    setStage("folding"); await wait(fast ? 0 : 850);
+    if (!demo) {
+      const body = text.trim();
+      const { error } = mine
+        ? await supabase.from("letters").update({ body }).eq("author_id", me.id).eq("season", year)
+        : await supabase.from("letters").insert({ couple_id: data.member.couple_id, author_id: me.id, season: year, body });
+      if (error) { setError(error.message); setStage("open"); return; }
+      writeDraft(year, "");
+      if (!mine) notify("letter", null);
+    }
+    setStage("enveloping"); await wait(fast ? 0 : 1000);
+    setStage("sealing"); await wait(fast ? 0 : 1100);
+    setStage("sealed");
+    onSealed?.();
+  };
+
+  const inEnvelope = ["enveloping", "sealing", "sealed"].includes(stage);
+  return <div class={"letter-stage stage-" + stage} role="dialog" aria-label={`A letter for ${partner.name}`}>
+    <div class="ls-bar"><span class="kicker">{demo ? "Preview · " : ""}A letter for {partner.name}</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
+    <div class="ls-scene">
+      {inEnvelope && <Envelope from={data.member.name} to={partner.name} sealed={stage !== "enveloping"} seal={stage === "sealing" ? "stamp" : "intact"} flapOpen={stage === "enveloping"} />}
+      <div class="ls-card">
+        <FoldCard year={year} to={partner.name} open={["unfolding", "open"].includes(stage)} settled={settled}>
+          <div class="lc-page">
+            <p class="hand lc-dear">Dear {partner.name},</p>
+            {settled
+              ? <textarea class="lc-text" aria-label="Your letter" maxLength={6000} placeholder="Write it like you'd say it…" value={text} onInput={e => setText(e.target.value)} />
+              : <p class="lc-text lc-text-static">{text}</p>}
+            <p class="hand lc-sign">{data.member.name}</p>
+          </div>
+        </FoldCard>
+      </div>
+    </div>
+    <div class="ls-actions">
+      {stage === "closed" && <button class="btn btn-primary btn-block" onClick={async () => { setStage("unfolding"); await wait(fast ? 0 : 1050); setStage("open"); }}>Open the card</button>}
+      {stage === "open" && <>
+        <button class="btn btn-primary btn-block" disabled={!text.trim()} onClick={seal}>{mine ? "Seal it again" : "Seal it"}</button>
+        <p class="note ls-note">{demo ? "In the preview, nothing is saved." : `${partner.name} can't read it until ${OPENS}. You can change it until then.`}</p>
+      </>}
+      {stage === "sealed" && <>
+        <p class="ls-done">Sealed. It opens on {OPENS}.</p>
+        <button class="btn btn-block" onClick={onClose}>Done</button>
+      </>}
+      {error && <p class="error" role="alert">{error}</p>}
+    </div>
+  </div>;
+}
+
+// ---------------------------------------------------------------- reading
+function ReadStudio({ year, letter, from, to, onClose }) {
+  const [stage, setStage] = useState("envelope"); // envelope → breaking → sliding → card → unfolding → open
+  const fast = reduced();
+  const open = async () => {
+    setStage("breaking"); await wait(fast ? 0 : 900);
+    setStage("sliding"); await wait(fast ? 0 : 1000);
+    setStage("card"); await wait(fast ? 0 : 350);
+    setStage("unfolding"); await wait(fast ? 0 : 950);
+    setStage("open");
+  };
+  const showEnvelope = ["envelope", "breaking", "sliding"].includes(stage);
+  return <div class={"letter-stage reading stage-" + stage} role="dialog" aria-label={`A letter from ${from}`}>
+    <div class="ls-bar"><span class="kicker">A letter from {from}</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
+    <div class="ls-scene">
+      {showEnvelope && <Envelope from={from} to={to} sealed seal={stage === "envelope" ? "intact" : "broken"} flapOpen={stage !== "envelope"} />}
+      {stage !== "envelope" && stage !== "breaking" && <div class="ls-card">
+        <FoldCard year={year} to={to} open={["unfolding", "open"].includes(stage)} settled={stage === "open"}>
+          <div class="lc-page">
+            <p class="hand lc-dear">Dear {to},</p>
+            <p class="lc-text lc-text-static">{letter}</p>
+            <p class="hand lc-sign">{from}</p>
+          </div>
+        </FoldCard>
+      </div>}
+    </div>
+    <div class="ls-actions">
+      {stage === "envelope" && <button class="btn btn-primary btn-block" onClick={open}>Break the seal</button>}
+      {stage === "open" && <button class="btn btn-block" onClick={() => setStage("envelope")}>Put it back in the envelope</button>}
+    </div>
+  </div>;
+}
+
+// ---------------------------------------------------------------- on Today
+// The envelope on Today, apart from the card you're answering. `demo` shows it as it will be, saving nothing.
+export function LetterTile({ data, me, partner, today, demo }) {
+  const year = letterYear(today);
+  const state = lettersState(year, today);
+  const [letters, setLetters] = useState(demo ? [] : null);
+  const [partnerSealed, setPartnerSealed] = useState(false);
+  const [studio, setStudio] = useState(null); // "write" | "read" | "mine"
+  const load = useCallback(async () => {
+    if (demo) return;
+    const [{ data: rows }, { data: sealed }] = await Promise.all([
+      supabase.from("letters").select("author_id, body, updated_at").eq("season", year),
+      supabase.rpc("letters_sealed", { p_season: year })
+    ]);
+    setLetters(rows || []);
+    setPartnerSealed((sealed || []).some(s => (s.author_id ?? s) === partner.user_id));
+  }, [year, demo]);
+  useEffect(() => { if (state) load(); }, [Boolean(state), state?.open]);
+  if (!state || !letters) return null;
+
+  const mine = letters.find(l => l.author_id === me.id);
+  const theirs = demo && state.open
+    ? { body: `This is where ${partner.name}'s letter will be, from ${OPENS}. Break the seal and the card slides out and opens, just like this.` }
+    : letters.find(l => l.author_id === partner.user_id);
+  if (state.open && !mine && !theirs) return null; // neither of you wrote one this time
+
+  const close = () => { setStudio(null); load(); };
+  return <>
+    <section class="letter-tile" aria-label="Christmas letters">
+      {state.open ? <>
+        {theirs ? <button class="lt-row" onClick={() => setStudio("read")}>
+          <Envelope from={partner.name} to={data.member.name} sealed small />
+          <span class="lt-text"><span class="lt-title">A letter from {partner.name}</span><span class="lt-sub">It's 28 December. Break the seal.</span></span>
+          <span class="lt-go" aria-hidden="true">›</span>
+        </button> : <p class="note">{partner.name} didn't write a letter this time.</p>}
+        {mine && <button class="link lt-mine" onClick={() => setStudio("mine")}>Read the one you sent</button>}
+      </> : <>
+        <button class="lt-row" onClick={() => setStudio("write")}>
+          <Envelope from={data.member.name} to={partner.name} sealed={Boolean(mine)} small />
+          <span class="lt-text">
+            <span class="lt-title">{mine ? `Your letter to ${partner.name} is sealed` : `Write ${partner.name} a letter`}</span>
+            <span class="lt-sub">{mine ? "Tap to read or change it." : "A card for while you're apart."} Opens {OPENS}.</span>
+          </span>
+          <span class="lt-go" aria-hidden="true">›</span>
+        </button>
+        {partnerSealed && <p class="lt-waiting"><span aria-hidden="true">✉︎</span> {partner.name} has sealed a letter for you.</p>}
+      </>}
+    </section>
+    {studio === "write" && <WriteStudio year={year} me={me} partner={partner} data={data} mine={mine} demo={demo} onClose={close} />}
+    {studio === "read" && <ReadStudio year={year} letter={theirs.body} from={partner.name} to={data.member.name} onClose={close} />}
+    {studio === "mine" && <ReadStudio year={year} letter={mine.body} from={data.member.name} to={partner.name} onClose={close} />}
+  </>;
+}

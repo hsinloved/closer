@@ -270,3 +270,103 @@ a { color: var(--accent-ink); }
 .preview-bar { display: flex; justify-content: space-between; align-items: center; }
 .preview-body { max-width: 560px; width: 100%; margin: 0 auto; }
 .rs-preview-note { text-align: center; color: #6b625b; }
+
+/* ---------------------------------------------------------------- the Christmas letter: a card in an envelope */
+.letter-tile { display: flex; flex-direction: column; gap: var(--s2); }
+.lt-row { display: grid; grid-template-columns: auto 1fr auto; gap: var(--s3); align-items: center; text-align: left; width: 100%; cursor: pointer;
+  background: linear-gradient(135deg, #2f2a2a, #262122); border: 1px solid color-mix(in srgb, #d6c48f 35%, transparent); border-radius: var(--r-lg); padding: var(--s3) var(--s4); color: var(--text); }
+.lt-text { display: grid; gap: 2px; }
+.lt-title { font: 400 20px/1.15 var(--serif); }
+.lt-sub { font-size: 14px; color: var(--muted); }
+.lt-go { font-size: 26px; color: #d6c48f; }
+.lt-mine { align-self: flex-start; }
+.lt-waiting { margin: 0; font-size: 15px; color: #d6c48f; }
+
+/* The envelope. Its parts stack with the card between them: back, card, pocket, flap, seal. */
+.env { position: relative; width: calc(var(--cw, 300px) * 1.08); aspect-ratio: 1.5; border: 0; padding: 0; background: none; color: inherit; display: block; }
+.env > span { position: absolute; inset: 0; border-radius: 6px; }
+.env-back { background: #cdb99d; box-shadow: 0 18px 40px rgb(0 0 0 / 45%); z-index: 1; }
+.env-pocket { background: linear-gradient(160deg, #e9dcc8, #dccbb2); clip-path: polygon(0 0, 50% 56%, 100% 0, 100% 100%, 0 100%); z-index: 3; }
+.env-flap { background: linear-gradient(180deg, #d8c6ab, #cbb699); clip-path: polygon(0 0, 100% 0, 50% 60%); transform-origin: top center; z-index: 4;
+  transition: transform .7s cubic-bezier(.4,.1,.2,1), z-index 0s .35s; }
+.flap-open .env-flap { transform: rotateX(180deg); z-index: 1; transition: transform .7s cubic-bezier(.4,.1,.2,1), z-index 0s .3s; }
+.env-to { display: flex; align-items: flex-end; justify-content: flex-end; padding: 0 9% 9% 0; z-index: 4 !important; color: #5b4a3a; font-size: 26px; pointer-events: none; }
+.env-seal { inset: auto !important; left: 50% !important; top: 60% !important; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50% !important; z-index: 5;
+  background: radial-gradient(circle at 38% 32%, #c8573f, #8f2f20 62%, #6f2216); box-shadow: 0 2px 0 #5a1b11, 0 6px 14px rgb(0 0 0 / 35%), inset 0 0 0 5px rgb(255 255 255 / 6%);
+  display: grid; place-items: center; color: #f3dfa2; font-size: 30px; }
+.env-seal::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; border: 1.5px dashed rgb(243 223 162 / 45%); }
+.seal-stamp { animation: seal-stamp .9s cubic-bezier(.2,.9,.3,1.2) both; }
+.seal-broken { animation: seal-break .8s ease-in both; }
+@keyframes seal-stamp { 0% { transform: scale(1.9) rotate(-12deg); opacity: 0; } 55% { transform: scale(.92); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes seal-break { 0% { transform: scale(1); } 30% { transform: scale(1.08) rotate(6deg); } 100% { transform: translateY(26px) rotate(24deg) scale(.7); opacity: 0; } }
+.env-small { --cw: 60px; width: 64px; flex: none; }
+.env-small > span { border-radius: 3px; }
+.env-small .env-back { box-shadow: 0 3px 8px rgb(0 0 0 / 40%); }
+.env-small .env-seal { width: 20px; height: 20px; margin: -10px 0 0 -10px; font-size: 11px; box-shadow: 0 1px 3px rgb(0 0 0 / 35%); }
+.env-small .env-seal::after { display: none; }
+
+/* The stage: a quiet winter night behind the card. */
+.letter-stage { --cw: min(78vw, 330px); --ch: calc(var(--cw) * 1.32);
+  position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; color: var(--text); overflow-y: auto;
+  background: radial-gradient(1px 1px at 20% 30%, rgb(255 255 255 / 40%), transparent), radial-gradient(1px 1px at 70% 18%, rgb(255 255 255 / 30%), transparent),
+    radial-gradient(1.5px 1.5px at 85% 60%, rgb(255 255 255 / 25%), transparent), radial-gradient(1px 1px at 35% 80%, rgb(255 255 255 / 30%), transparent),
+    radial-gradient(120% 80% at 50% 0%, #34302f, #1c1819 75%);
+  padding: calc(env(safe-area-inset-top) + var(--s3)) var(--s4) calc(env(safe-area-inset-bottom) + var(--s4)); }
+.ls-bar { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+.ls-scene { flex: 1; min-height: calc(var(--ch) + 40px); display: grid; place-items: center; perspective: 1800px; padding: var(--s4) 0; }
+.ls-scene > * { grid-area: 1 / 1; }
+.ls-card { position: relative; z-index: 2; width: var(--cw); height: var(--ch); transition: transform .9s cubic-bezier(.3,.7,.2,1), opacity .5s; }
+.ls-actions { flex-shrink: 0; display: grid; gap: var(--s2); width: 100%; max-width: 420px; margin: 0 auto; }
+.ls-note { text-align: center; margin: 0; }
+.ls-done { margin: 0; text-align: center; font: 400 22px/1.2 var(--serif); color: #f3dfa2; animation: fade-up .6s .2s both; }
+@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* The card: a cover hinged at the top, over the inside page. */
+.lc { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform 1s cubic-bezier(.3,.7,.2,1); }
+.lc-open { transform: translateY(calc(var(--ch) * .36)) scale(.62); }
+.lc-settled { transform: none; }
+.lc-inside, .lc-cover { position: absolute; inset: 0; border-radius: 8px; }
+.lc-inside { background: #fbf7f1; color: #231f20; box-shadow: 0 24px 50px rgb(0 0 0 / 45%); overflow: hidden; }
+.lc-cover { transform-origin: top center; transform-style: preserve-3d; z-index: 2; transition: transform 1s cubic-bezier(.45,.05,.2,1), opacity .35s; }
+.lc-open .lc-cover { transform: rotateX(178deg); }
+.lc-settled .lc-cover { opacity: 0; pointer-events: none; }
+.lc-front, .lc-back { position: absolute; inset: 0; border-radius: 8px; backface-visibility: hidden; -webkit-backface-visibility: hidden; overflow: hidden; }
+.lc-front { background: radial-gradient(130% 90% at 50% 10%, #353030, #221e1f); box-shadow: 0 24px 50px rgb(0 0 0 / 45%); padding: 12px; }
+.lc-frame { height: 100%; border: 1px solid #b89a52; outline: 1px solid rgb(214 196 143 / 35%); outline-offset: -6px; border-radius: 4px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 16px; text-align: center; }
+.lc-art { width: 100%; aspect-ratio: 400 / 220; background-size: 100% 100%; margin-bottom: 6px; }
+.lc-title { margin: 0; font: italic 400 clamp(26px, 8vw, 34px)/1 var(--serif); color: #f3dfa2; letter-spacing: .01em; }
+.lc-year { margin: 0; font-size: 12px; letter-spacing: .3em; color: #b89a52; }
+.lc-for { margin: 10px 0 0; font-size: 24px; color: #efe6dd; }
+.lc-back { transform: rotateX(180deg); background: #f3ece2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #8f2f20; }
+.lc-back-art { width: 70%; aspect-ratio: 400 / 220; background: #231f20 center/100% 100%; border-radius: 4px; }
+.lc-back p { margin: 0; font-size: 26px; }
+.lc-page { height: 100%; display: flex; flex-direction: column; padding: 22px 22px 18px; gap: 6px;
+  background: repeating-linear-gradient(transparent 0 29px, #e6dccf 29px 30px) 0 58px / 100% 100% no-repeat; }
+.lc-dear { margin: 0; font-size: 26px; color: #8f2f20; line-height: 1.1; }
+.lc-text { flex: 1; min-height: 0; margin: 0; border: 0; outline: 0; resize: none; background: transparent; color: #231f20; padding: 0;
+  font: 400 19px/30px var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+.lc-text::placeholder { color: #a89f96; }
+.lc-sign { margin: 0; align-self: flex-end; font-size: 24px; color: #8f2f20; }
+
+/* Writing: once open, the page can grow for longer letters. */
+.stage-open:not(.reading) .ls-card { height: max(var(--ch), 58dvh); }
+/* Sealing: the card folds, slides into the envelope, the flap closes and the seal is pressed. */
+.stage-enveloping .ls-card { transform: translateY(6%) scale(.48); transition-duration: 1s; }
+.stage-sealing .ls-card, .stage-sealed .ls-card { transform: translateY(6%) scale(.48); opacity: 0; transition: opacity .2s; }
+.stage-enveloping .env-back, .stage-sealing .env-back { animation: fade-in .4s both; }
+.stage-enveloping .env-pocket, .stage-enveloping .env-flap, .stage-enveloping .env-to { animation: fade-in .5s both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* Opening: the seal breaks, the flap lifts, the card rises out and the envelope drops away. */
+.reading.stage-sliding .ls-card { animation: card-rise 1s cubic-bezier(.3,.7,.2,1) both; }
+@keyframes card-rise { from { transform: translateY(6%) scale(.48); } to { transform: translateY(-38%) scale(.48); } }
+.reading.stage-sliding .env > span:not(.env-seal) { animation: env-drop 1s .25s cubic-bezier(.5,0,.8,.4) both; }
+.reading.stage-sliding .env-seal { opacity: 0; }
+@keyframes env-drop { to { transform: translateY(70vh); opacity: 0; } }
+.reading.stage-sliding .env-flap { transform: rotateX(180deg); }
+.reading.stage-card .ls-card { animation: card-settle .35s ease-out both; }
+@keyframes card-settle { from { transform: translateY(-38%) scale(.48); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .lc, .lc-cover, .ls-card, .env-flap { transition: none !important; }
+  .seal-stamp, .seal-broken, .reading.stage-sliding .ls-card, .reading.stage-sliding .env > span:not(.env-seal), .reading.stage-card .ls-card { animation: none !important; }
+}

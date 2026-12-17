@@ -5,6 +5,7 @@ import { META, WILD, artFor } from "../shared/deck.js";
 import { pickCard, localDay, cardText } from "../shared/pick.js";
 import { seasonCard, daysUntilTogether, lettersState, christmasFor, recapReady, featuredRecapYear, yearOf, CARRY_IDX } from "../shared/season.js";
 import { Recap } from "./recap.jsx";
+import { LetterTile } from "./letter.jsx";
 
 export function App() {
   const [session, setSession] = useState(undefined);
@@ -478,11 +479,11 @@ function Today({ me, data, partner, reload, onSeen, focus, setFocus, onRecap }) 
     <WhatsNew today={today} onRecap={onRecap} />
     <RecapBanner today={today} data={data} onOpen={onRecap} />
     <Countdown today={today} />
+    <LetterTile data={data} me={me} partner={partner} today={today} />
     <CatchUp news={news} data={data} me={me} partner={partner} onOpen={id => { setFocus(id); window.scrollTo(0, 0); }} />
     <SkippedDraft data={data} me={me} partner={partner} current={current} reload={reload} />
     <Round key={current.id} round={current} data={data} me={me} partner={partner} answers={answers} comments={data.comments} couple={couple} today={today}
     onDraw={() => draw(data, me).then(reload)} reload={reload} onSeen={onSeen} />
-    <Letters data={data} me={me} partner={partner} today={today} reload={reload} />
     <StillOpen rounds={stillOpen(data, me, current)} me={me} partner={partner} onOpen={id => { setFocus(id); window.scrollTo(0, 0); }} />
     <QuestionPool data={data} me={me} partner={partner} />
   </>;
@@ -710,61 +711,6 @@ function Countdown({ today }) {
     {n === 0 ? "Together again today." : n === 1 ? "Together again tomorrow." : `${n} days until you're together again.`}</p>;
 }
 
-// One letter each, sealed until 28 December at 18:00. Shown from the 23rd until the end of January.
-function Letters({ data, me, partner, today, reload }) {
-  const year = today.day.slice(5, 7) === "01" ? yearOf(today.day) - 1 : yearOf(today.day);
-  const state = lettersState(year, today);
-  const [letters, setLetters] = useState(null);
-  const loadLetters = useCallback(async () => {
-    const { data: rows } = await supabase.from("letters").select("author_id, body, updated_at").eq("season", year);
-    setLetters(rows || []);
-  }, [year]);
-  useEffect(() => { if (state) loadLetters(); }, [Boolean(state), state?.open]);
-  const mine = letters?.find(l => l.author_id === me.id), theirs = letters?.find(l => l.author_id === partner.user_id);
-  const draftKey = `letter:${year}`;
-  const [text, setText] = useDraft(draftKey, mine?.body || "");
-  const [editing, setEditing] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  useEffect(() => { if (mine && !text) setText(mine.body); }, [mine?.body]);
-  if (!state || !letters) return null;
-
-  const save = async e => {
-    e.preventDefault(); setBusy(true); setError("");
-    const body = text.trim();
-    const { error } = mine
-      ? await supabase.from("letters").update({ body }).eq("author_id", me.id).eq("season", year)
-      : await supabase.from("letters").insert({ couple_id: data.member.couple_id, author_id: me.id, season: year, body });
-    setBusy(false);
-    if (error) return setError(error.message);
-    writeDraft(draftKey, "");
-    if (!mine) notify("letter", null);
-    setEditing(false); loadLetters();
-  };
-
-  if (state.open && !letters.length) return null; // neither of you wrote one this time
-  if (state.open) return <section class="panel letters" aria-label="Your letters">
-    <h2>Your letters are open</h2>
-    {theirs ? <div class="letter"><span class="hand letter-from">From {partner.name}</span><p>{theirs.body}</p></div>
-      : <p class="note">{partner.name} didn't write one this time.</p>}
-    {mine && <details class="letter-mine"><summary>Your letter to {partner.name}</summary><p>{mine.body}</p></details>}
-  </section>;
-
-  const opens = "28 December at 18:00";
-  return <section class="panel letters" aria-label="A letter for when you're together">
-    <h2>A letter, sealed until you're together</h2>
-    {mine && !editing ? <>
-      <p class="note">Your letter to {partner.name} is sealed. It opens on {opens}, for both of you.</p>
-      <button class="link" onClick={() => setEditing(true)}>Read or change it</button>
-    </> : <form onSubmit={save} class="page">
-      <p class="note">Write to {partner.name} while you're apart. Neither of you can read the other's until {opens}.</p>
-      <label class="sr-only" for="letter">Your letter</label>
-      <textarea id="letter" class="textarea letter-input" maxLength={6000} placeholder={`Dear ${partner.name},`} value={text} onInput={e => setText(e.target.value)} />
-      <button class="btn btn-primary btn-block" disabled={busy || !text.trim()}>{busy ? "Sealing…" : mine ? "Save changes" : "Seal my letter"}</button>
-      {mine && <button type="button" class="btn btn-ghost" onClick={() => { setText(mine.body); setEditing(false); }}>Cancel</button>}
-      {error && <p class="error" role="alert">{error}</p>}
-    </form>}
-  </section>;
-}
-
 // The recap, featured on Today from 28 December to the end of January.
 function RecapBanner({ today, data, onOpen }) {
   const year = featuredRecapYear(today);
@@ -784,7 +730,6 @@ function ChristmasPreview({ data, me, partner, onClose }) {
   const card = seasonCard(day);
   const round = { id: "preview-" + day, lv: card.lv, idx: card.idx, day, answered_by: [], created_at: day + "T08:00:00Z", drawn_by: me.id };
   const today = { day, hour: evening ? 19 : 10 };
-  const letters = lettersState(2026, today);
   useEffect(() => { document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = ""; }; }, []);
   return <div class="preview" role="dialog" aria-label="Preview: Christmas apart">
     <div class="preview-bar"><span class="kicker">Preview · Christmas apart</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
@@ -792,17 +737,10 @@ function ChristmasPreview({ data, me, partner, onClose }) {
     {day === "2026-12-28" && <label class="switch"><span>After 18:00</span><input type="checkbox" checked={evening} onChange={e => setEvening(e.target.checked)} /></label>}
     <div class="page preview-body">
       <Countdown today={today} />
+      <LetterTile key={day + evening} data={data} me={me} partner={partner} today={today} demo />
       <Card round={round} me={me} partner={partner} />
       <p class="status"><span class="dot" />You haven't answered yet<span class="dot" style="margin-left:var(--s3)" /><span><span class="hand" style="font-size:20px">{partner.name}</span> hasn't yet</span></p>
       <textarea class="textarea" disabled placeholder="Write your answer…" />
-      {letters && (letters.open
-        ? <section class="panel letters"><h2>Your letters are open</h2>
-            <div class="letter"><span class="hand letter-from">From {partner.name}</span><p>Their letter appears here, from 28 December at 18:00.</p></div></section>
-        : <section class="panel letters"><h2>A letter, sealed until you're together</h2>
-            <p class="note">Write to {partner.name} while you're apart. Neither of you can read the other's until 28 December at 18:00.</p>
-            <textarea class="textarea letter-input" disabled placeholder={`Dear ${partner.name},`} />
-            <button class="btn btn-primary btn-block" disabled>Seal my letter</button>
-            <p class="note">In the preview, letters aren't saved. From 23 December you can write the real one.</p></section>)}
     </div>
   </div>;
 }
