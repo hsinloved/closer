@@ -1,6 +1,6 @@
 import { admin, pushTo, json } from "./_lib.js";
 import { pickCard, localDay } from "../shared/pick.js";
-import { seasonCard, CHRISTMAS, LETTERS_OPEN } from "../shared/season.js";
+import { seasonCard, seasonCardPush, CHRISTMAS, LETTERS_OPEN } from "../shared/season.js";
 
 // Deals the daily card. Run it every hour (see .github/workflows/daily-card.yml); for each couple with the
 // daily rhythm on, it deals once their local clock has passed their chosen hour, and does nothing otherwise.
@@ -35,8 +35,12 @@ export default async function handler(req, res) {
     // deal_card may swap the deck card for a question from your pool.
     const { error: insertError } = await db.rpc("deal_card", { p_couple: c.id, p_lv: card.lv, p_idx: card.idx, p_day: day });
     if (insertError) continue; // the app dealt it a moment ago (unique couple + day)
-    const { data: members } = await db.from("members").select("user_id").eq("couple_id", c.id);
-    await pushTo(db, members.map(m => m.user_id), { title: "Today's card is here", body: "Open Closer to see it.", tag: `day-${day}`, url: "/" });
+    // During the Christmas week each of you gets your own words; otherwise the usual "Today's card is here".
+    const { data: members } = await db.from("members").select("user_id, name").eq("couple_id", c.id);
+    for (const m of members) {
+      const words = seasonCardPush(day, m.name) || { title: "Today's card is here", body: "Open Closer to see it." };
+      await pushTo(db, [m.user_id], { ...words, tag: `day-${day}`, url: "/" });
+    }
     dealt.push(c.id);
   }
   return json(res, 200, { dealt: dealt.length });

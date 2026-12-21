@@ -1,4 +1,5 @@
 import { admin, pushTo, json } from "./_lib.js";
+import { seasonCardPush } from "../shared/season.js";
 
 // What you've done on your couple's cards in the last few minutes: answers, comments and notes (new or edited).
 // Used to fold a burst of activity into one notification instead of one per card.
@@ -111,7 +112,7 @@ export default async function handler(req, res) {
     message = round.lv === "own"
       ? { title: writer === partner.user_id ? "One of your questions came up" : `One of ${mine.name}'s questions came up`, body: round.day ? "It's today's card. Open Closer to answer it." : "Open Closer to answer it.", tag: round.day ? `day-${round.day}` : `round-${round.id}` }
       : round.day
-      ? { title: "Today's card is here", body: "Open Closer to see it.", tag: `day-${round.day}` }
+      ? { ...(seasonCardPush(round.day, partner.name) || { title: "Today's card is here", body: "Open Closer to see it." }), tag: `day-${round.day}` }
       : { title: `${mine.name} drew a new card`, body: "Open Closer to see it.", tag: `round-${round.id}` };
   }
   // Answers, comments and notes share one notification per person, so a burst replaces itself instead of stacking;
