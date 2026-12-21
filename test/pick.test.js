@@ -74,3 +74,11 @@ test("the balance is not a fixed rotation", () => {
   for (let i = 0; i + 5 <= 400; i += 5) seqs.add(recent.slice(i, i + 5).join(","));
   assert.ok(seqs.size > 20, "orders vary");
 });
+
+test("Christmas-week daily notifications: Celeste's surprise for Michael, a day count for Celeste", async () => {
+  const { seasonCardPush } = await import("../shared/season.js");
+  assert.deepEqual(seasonCardPush("2026-12-23", "Michael"), { title: "Open the card today", body: "Celeste prepared something special for you." });
+  assert.deepEqual(seasonCardPush("2026-12-24", "Celeste"), { title: "Today's card is here", body: "Christmas apart, day 2 of 6. Open Closer to see it." });
+  assert.equal(seasonCardPush("2026-12-22", "Michael"), null);
+  assert.equal(seasonCardPush("2026-12-29", "Michael"), null);
+});

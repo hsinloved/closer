@@ -3,7 +3,8 @@
 
 // Christmas apart, 2026: one special card a day from the 23rd to the 28th (season cards 0–5), a letter each,
 // sealed until the 28th at 18:00, and a countdown. Add another year here to run it again.
-export const CHRISTMAS = { 2026: { from: "2026-12-23", to: "2026-12-28", label: "Christmas apart" } };
+// `preparedBy`: whose surprise this week is; the daily-card notification says so to the other person.
+export const CHRISTMAS = { 2026: { from: "2026-12-23", to: "2026-12-28", label: "Christmas apart", preparedBy: "Celeste" } };
 export const LETTERS_OPEN = { month: 12, day: 28, hour: 18 }; // matches letters_open_at() in the database
 export const CARRY_IDX = 6; // "What's one question you want us to carry into the new year?"
 
@@ -14,6 +15,14 @@ export function seasonCard(day) {
   const c = christmasFor(day);
   if (!c) return null;
   return { lv: "season", idx: Math.round((Date.parse(day) - Date.parse(c.from)) / 864e5) };
+}
+// The daily-card notification on a Christmas-week day, for one person; null on any other day.
+export function seasonCardPush(day, recipientName) {
+  const c = christmasFor(day);
+  if (!c) return null;
+  const n = Math.round((Date.parse(day) - Date.parse(c.from)) / 864e5) + 1, total = Math.round((Date.parse(c.to) - Date.parse(c.from)) / 864e5) + 1;
+  if (c.preparedBy && recipientName !== c.preparedBy) return { title: "Open the card today", body: `${c.preparedBy} prepared something special for you.` };
+  return { title: "Today's card is here", body: `${c.label}, day ${n} of ${total}. Open Closer to see it.` };
 }
 // Days until the two of you are together again (the last day of the week), during the week only.
 export function daysUntilTogether(day) {
