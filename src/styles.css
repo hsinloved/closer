@@ -372,3 +372,12 @@ a { color: var(--accent-ink); }
   .lc, .lc-cover, .ls-card, .env-flap { transition: none !important; }
   .seal-stamp, .seal-broken, .reading.stage-sliding .ls-card, .reading.stage-sliding .env > span:not(.env-seal), .reading.stage-card .ls-card { animation: none !important; }
 }
+
+/* The letterbox: every letter, kept */
+.letterbox { position: fixed; inset: 0; z-index: 55; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s4);
+  background: radial-gradient(120% 80% at 50% 0%, #34302f, #1c1819 75%); color: var(--text);
+  padding: calc(env(safe-area-inset-top) + var(--s3)) var(--s4) calc(env(safe-area-inset-bottom) + var(--s6)); }
+.lb-title { margin: 0; font: italic 400 30px/1.1 var(--serif); color: #f3dfa2; }
+.lb-year h3 { margin: 0 0 var(--s2); font: 400 13px var(--serif); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.lb-year ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.recap-links:empty { display: none; }

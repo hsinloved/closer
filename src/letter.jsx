@@ -130,6 +130,9 @@ function WriteStudio({ year, me, partner, data, mine, onClose, onSealed }) {
 }
 
 // ---------------------------------------------------------------- reading
+// The card prints "Dear …," already, so a letter that starts with its own greeting doesn't show it twice.
+const withoutGreeting = (body, to) => (body || "").replace(new RegExp(`^\\s*(dear|hi|hey|liebe[rs]?)\\s+${to.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[,!.]?\\s*\\n+`, "i"), "");
+
 function ReadStudio({ year, letter, from, to, onClose }) {
   const [stage, setStage] = useState("envelope"); // envelope → breaking → sliding → card → unfolding → open
   const fast = reduced();
@@ -149,7 +152,7 @@ function ReadStudio({ year, letter, from, to, onClose }) {
         <FoldCard year={year} to={to} open={["unfolding", "open"].includes(stage)} settled={stage === "open"}>
           <div class="lc-page">
             <p class="hand lc-dear">Dear {to},</p>
-            <p class="lc-text lc-text-static">{letter}</p>
+            <p class="lc-text lc-text-static">{withoutGreeting(letter, to)}</p>
             <p class="hand lc-sign">{from}</p>
           </div>
         </FoldCard>
@@ -211,4 +214,49 @@ export function LetterTile({ data, me, partner, today }) {
     {studio === "read" && <ReadStudio year={year} letter={theirs.body} from={partner.name} to={data.member.name} onClose={close} />}
     {studio === "mine" && <ReadStudio year={year} letter={mine.body} from={data.member.name} to={partner.name} onClose={close} />}
   </>;
+}
+
+// ---------------------------------------------------------------- the letterbox
+// Every letter you've exchanged, kept for good: open any of them again, the same way, seal and all.
+// The database shows you your own letters always, and your partner's once they've opened.
+export function LetterboxButton({ data, me, partner }) {
+  const [letters, setLetters] = useState(null), [open, setOpen] = useState(false);
+  useEffect(() => {
+    supabase.from("letters").select("author_id, season, body, created_at, updated_at").order("season", { ascending: false })
+      .then(({ data: rows }) => setLetters(rows || []));
+  }, []);
+  if (!letters?.length) return null;
+  return <>
+    <button class="chip" onClick={() => setOpen(true)}>✉ Letterbox</button>
+    {open && <Letterbox letters={letters} data={data} me={me} partner={partner} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+function Letterbox({ letters, data, me, partner, onClose }) {
+  const [reading, setReading] = useState(null);
+  const today = new Date();
+  const years = [...new Set(letters.map(l => l.season))].sort((a, b) => b - a);
+  const dated = iso => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  useEffect(() => { document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = ""; }; }, []);
+  return <div class="letterbox" role="dialog" aria-label="Letterbox">
+    <div class="ls-bar"><span class="kicker">Letterbox</span><button class="recap-close" aria-label="Close" onClick={onClose}>×</button></div>
+    <h2 class="lb-title">Every letter you've sent each other</h2>
+    {years.map(y => <section class="lb-year">
+      <h3>Christmas {y}</h3>
+      <ul>{letters.filter(l => l.season === y).sort((a, b) => (a.author_id === me.id) - (b.author_id === me.id)).map(l => {
+        const fromMe = l.author_id === me.id;
+        const from = fromMe ? data.member.name : partner.name, to = fromMe ? partner.name : data.member.name;
+        const sealed = today < new Date(Date.UTC(y, 11, 28, 17)); // before 28 Dec 18:00 Berlin
+        return <li><button class="lt-row lb-row" onClick={() => setReading({ year: y, letter: l.body, from, to })}>
+          <Envelope from={from} to={to} sealed small />
+          <span class="lt-text">
+            <span class="lt-title">{fromMe ? `To ${partner.name}` : `From ${partner.name}`}</span>
+            <span class="lt-sub">{sealed ? "Sealed until 28 December" : `Written ${dated(l.created_at)}`}</span>
+          </span>
+          <span class="lt-go" aria-hidden="true">›</span>
+        </button></li>;
+      })}</ul>
+    </section>)}
+    {reading && <ReadStudio {...reading} onClose={() => setReading(null)} />}
+  </div>;
 }
