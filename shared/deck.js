@@ -317,7 +317,11 @@ const Q = {
   "What's something from your family's Christmas you'd want me to be part of one day?",
   "What have you missed most about our ordinary days this week?",
   "What do you want to do first when we see each other?",
-  "What's one question you want us to carry into the new year?"
+  "What's one question you want us to carry into the new year?",
+  "What's a moment from this year with me that you'd love to live again?",
+  "What's one thing you'd like us to leave behind in 2026, and one thing to take with us?",
+  "What's one small promise you'd like to make me for 2027?",
+  "Where do you hope we'll be this time next year?"
  ]
 };
 const META = {

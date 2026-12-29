@@ -82,3 +82,14 @@ test("Christmas-week daily notifications: Celeste's surprise for Michael, a day 
   assert.equal(seasonCardPush("2026-12-22", "Michael"), null);
   assert.equal(seasonCardPush("2026-12-29", "Michael"), null);
 });
+
+test("New Year: a special card each day from 30 Dec to 2 Jan, and its own label", async () => {
+  const { seasonCard, seasonLabel, seasonCardPush } = await import("../shared/season.js");
+  const { Q } = await import("../shared/deck.js");
+  const days = ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"];
+  days.forEach((d, i) => { const c = seasonCard(d); assert.deepEqual(c, { lv: "season", idx: 7 + i }); assert.ok(Q.season[c.idx].length > 10); assert.equal(seasonLabel(c.idx), "New Year"); });
+  assert.equal(seasonCard("2026-12-29"), null);
+  assert.equal(seasonCard("2027-01-03"), null);
+  assert.equal(seasonLabel(2), "Christmas apart");
+  assert.deepEqual(seasonCardPush("2027-01-01", "Michael"), { title: "Today's card is here", body: "New Year, day 3 of 4. Open Closer to see it." });
+});
