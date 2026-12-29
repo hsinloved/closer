@@ -93,3 +93,13 @@ test("New Year: a special card each day from 30 Dec to 2 Jan, and its own label"
   assert.equal(seasonLabel(2), "Christmas apart");
   assert.deepEqual(seasonCardPush("2027-01-01", "Michael"), { title: "Today's card is here", body: "New Year, day 3 of 4. Open Closer to see it." });
 });
+
+test("the recap is on Today from 28 to 30 December only", async () => {
+  const { featuredRecapYear, recapReady } = await import("../shared/season.js");
+  assert.equal(featuredRecapYear({ day: "2026-12-27" }), null);
+  assert.equal(featuredRecapYear({ day: "2026-12-28" }), 2026);
+  assert.equal(featuredRecapYear({ day: "2026-12-30" }), 2026);
+  assert.equal(featuredRecapYear({ day: "2026-12-31" }), null);
+  assert.equal(featuredRecapYear({ day: "2027-01-10" }), null);
+  assert.ok(recapReady(2026, { day: "2027-01-10" }), "still in Ours");
+});

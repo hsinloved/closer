@@ -406,7 +406,7 @@ const NEWS = [
     ["A letter, sealed until you're together.", "Write one each. Neither of you can read the other's until 28 December at 18:00."],
     ["A countdown,", "right here on Today."],
     ["We talked about it.", "For cards you've already discussed in person: mark them, with an optional one-line note, instead of writing answers."]] },
-  { id: "2026-12-28", from: "2026-12-28", title: "Your year together", recap: true, items: [
+  { id: "2026-12-28", from: "2026-12-28", until: "2026-12-30", title: "Your year together", recap: true, items: [
     ["Our year in Closer.", "A look back at your year in cards: your numbers, a quote from each of you, an unofficial title and a few trophies. It comes back every year on 28 December."],
     ["Your letters are open", "from 18:00 today."]] }
 ];
@@ -414,7 +414,7 @@ const NEWS_SEEN = "closer:news-seen-ids";
 const readNewsSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(NEWS_SEEN) || "[]").concat(localStorage.getItem("closer:news-seen") || [])); } catch { return new Set(); } };
 function WhatsNew({ today, onRecap }) {
   const [seen, setSeen] = useState(readNewsSeen);
-  const news = [...NEWS].reverse().find(n => n.from <= today.day && !seen.has(n.id));
+  const news = [...NEWS].reverse().find(n => n.from <= today.day && (!n.until || today.day <= n.until) && !seen.has(n.id));
   if (!news) return null;
   const done = () => { const next = new Set(seen).add(news.id); try { localStorage.setItem(NEWS_SEEN, JSON.stringify([...next])); } catch {} setSeen(next); };
   const recapYear = featuredRecapYear(today);
