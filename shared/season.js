@@ -50,10 +50,9 @@ export function lettersState(year, today) {
 }
 // The recap for a year is ready from 28 December, and stays in Ours from then on.
 export const recapReady = (year, today) => today.day >= `${year}-12-28`;
-// Which year's recap to feature on Today: from 28 Dec to the end of January.
+// Which year's recap to feature on Today: 28 to 30 December, before the New Year cards take over.
+// After that it lives on in Ours (✦ Our <year>).
 export function featuredRecapYear(today) {
   const y = yearOf(today.day);
-  if (today.day >= `${y}-12-28`) return y;
-  if (today.day <= `${y}-01-31`) return y - 1;
-  return null;
+  return today.day >= `${y}-12-28` && today.day <= `${y}-12-30` ? y : null;
 }
