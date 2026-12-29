@@ -3,7 +3,7 @@ import { supabase, configured, notify } from "./supabase.js";
 import { pushSupported, pushState, enablePush, disablePush, isStandalone, isIOS, keepPushFresh } from "./push.js";
 import { META, WILD, artFor } from "../shared/deck.js";
 import { pickCard, localDay, cardText } from "../shared/pick.js";
-import { seasonCard, daysUntilTogether, lettersState, christmasFor, recapReady, featuredRecapYear, yearOf, CARRY_IDX } from "../shared/season.js";
+import { seasonCard, seasonLabel, daysUntilTogether, lettersState, christmasFor, recapReady, featuredRecapYear, yearOf, CARRY_IDX } from "../shared/season.js";
 import { Recap } from "./recap.jsx";
 import { LetterTile, LetterboxButton } from "./letter.jsx";
 
@@ -560,7 +560,7 @@ function SaveCard({ round, data, me, reload }) {
 function Card({ round, me, partner }) {
   const wild = round.lv === "wild", season = round.lv === "season";
   const m = round.lv === "own" ? { label: ownLabel(round, me, partner) } : wild ? WILD
-    : season ? { label: round.idx === CARRY_IDX ? "One more for the year" : "Christmas apart" } : META[round.lv];
+    : season ? { label: seasonLabel(round.idx) } : META[round.lv];
   return <article class={"card" + (wild || season ? " wild" : "") + (season ? " season" : "")} aria-label="Card">
     <div class="card-art" role="presentation" style={{ backgroundImage: artFor(round.lv, round.idx) }} />
     <div class="card-body">
@@ -872,7 +872,7 @@ function OursEntry({ r, data, me, partner, reload, onAnswer, news }) {
     return <section class={"entry" + (news ? " entry-new" : "")} ref={ref}>
       {news && <span class="new-tag"><span class="new-dot" aria-hidden="true" />New · {newsLabel(news, me, partner)}</span>}
       <div class="entry-head">
-        <span class="kicker">{r.lv === "own" ? <span class="tag">{ownLabel(r, me, partner)}</span> : r.lv === "wild" ? "Wild" : r.lv === "season" ? (r.idx === CARRY_IDX ? "One more for the year" : "Christmas apart") : META[r.lv].name} · {r.day ? formatDay(r.day) : formatDay(r.created_at.slice(0, 10))}</span>
+        <span class="kicker">{r.lv === "own" ? <span class="tag">{ownLabel(r, me, partner)}</span> : r.lv === "wild" ? "Wild" : r.lv === "season" ? seasonLabel(r.idx) : META[r.lv].name} · {r.day ? formatDay(r.day) : formatDay(r.created_at.slice(0, 10))}</span>
         <SaveCard round={r} data={data} me={me} reload={reload} />
       </div>
       <p class="entry-q">{cardText(r)}</p>
